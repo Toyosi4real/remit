@@ -1,0 +1,294 @@
+import Foundation
+
+public struct HTTPRequest: Sendable {
+    public var method: String
+    public var path: String
+    public var query: [String: String]
+    /// Header names in lower case.
+    public var headers: [String: String]
+    public var body: Data
+    public init(method: String, path: String, query: [String: String] = [:], headers: [String: String] = [:], body: Data = Data()) {
+        self.method = method; self.path = path; self.query = query; self.headers = headers; self.body = body
+    }
+}
+
+public struct HTTPResponse: Sendable {
+    public var status: Int
+    public var contentType: String
+    public var body: Data
+    public var headers: [String: String] = [:]
+    public init(status: Int, contentType: String, body: Data, headers: [String: String] = [:]) {
+        self.status = status; self.contentType = contentType; self.body = body; self.headers = headers
+    }
+    public var text: String { String(decoding: body, as: UTF8.self) }
+}
+
+/// The HTTP surface, as a plain function from request to response so it can be tested without a socket.
+public final class API: Sendable {
+    public let ledger: Ledger
+    private let key: String?
+    private let demo: Bool
+
+    public init(ledger: Ledger, key: String? = nil, demo: Bool = false) {
+        self.ledger = ledger
+        self.key = key
+        self.demo = demo
+    }
+
+    private struct Message: Codable { var error: String }
+    private struct Done: Codable { var ok = true; var result: String? }
+    private struct Meta: Codable { var version: String; var demo: Bool; var mergeFields: [String]; var locked: Bool; var today: Day; var business: String }
+    private struct Overview: Codable {
+        var summary: Summary; var cash: [CashMonth]; var aging: AgingRow; var forecast: Forecast
+        var attention: [Invoice]; var activity: [Event]; var business: String
+    }
+    private struct CustomerPage: Codable { var summary: CustomerSummary; var invoices: [Invoice]; var schedules: [Schedule] }
+    private struct PreviewInput: Codable { var lines: [LineInput]; var discount: Discount? }
+    private struct SendInput: Codable { var deliver: Bool? }
+    private struct ImportInput: Codable { var name: String?; var csv: String; var currency: String?; var dateOrder: String? }
+    private struct ApplyInput: Codable { var allocations: [AllocationInput] }
+    private struct Count: Codable { var matched: Int }
+    private struct Reminders: Codable { var rules: [ReminderRule]; var outbox: [OutboxMessage]; var mergeFields: [String] }
+
+    private func json<T: Encodable>(_ value: T, status: Int = 200) -> HTTPResponse {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = (try? encoder.encode(value)) ?? Data("{\"error\":\"could not encode the response\"}".utf8)
+        return HTTPResponse(status: status, contentType: "application/json; charset=utf-8", body: data, headers: ["Cache-Control": "no-store"])
+    }
+
+    private func fail(_ status: Int, _ message: String) -> HTTPResponse { json(Message(error: message), status: status) }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ req: HTTPRequest) throws -> T {
+        guard !req.body.isEmpty else { throw RemitError.invalid("the request has no body") }
+        do { return try JSONDecoder().decode(type, from: req.body) } catch let e as RemitError { throw e } catch let e as DecodingError {
+            switch e {
+            case .keyNotFound(let key, _): throw RemitError.invalid("“\(key.stringValue)” is required")
+            case .typeMismatch(_, let c), .valueNotFound(_, let c):
+                throw RemitError.invalid("“\(c.codingPath.map(\.stringValue).joined(separator: "."))” has the wrong type")
+            case .dataCorrupted(let c):
+                let path = c.codingPath.map(\.stringValue).joined(separator: ".")
+                throw RemitError.invalid(path.isEmpty ? "the request body is not valid JSON" : "“\(path)” is not valid")
+            @unknown default: throw RemitError.invalid("the request body could not be read")
+            }
+        }
+    }
+
+    private static func same(_ a: String, _ b: String) -> Bool {
+        let x = Array(a.utf8), y = Array(b.utf8)
+        var diff = UInt8(x.count == y.count ? 0 : 1)
+        for i in 0..<max(x.count, y.count) { diff |= (i < x.count ? x[i] : 0) ^ (i < y.count ? y[i] : 0) }
+        return diff == 0
+    }
+
+    /// Nil means "not mine": the caller serves the console's own files.
+    public func handle(_ req: HTTPRequest) -> HTTPResponse? {
+        let parts = req.path.split(separator: "/").map(String.init)
+        guard let first = parts.first, first == "api" || first == "i" else { return nil }
+        do {
+            if first == "i" {
+                guard parts.count == 2, req.method == "GET" else { return fail(404, "not found") }
+                let detail = try ledger.publicInvoice(token: parts[1])
+                return HTTPResponse(status: 200, contentType: "text/html; charset=utf-8",
+                                    body: Data(InvoicePage.render(detail, settings: ledger.settings).utf8),
+                                    headers: ["Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"])
+            }
+            let route = Array(parts.dropFirst())
+            if route == ["meta"], req.method == "GET" {
+                return json(Meta(version: Remit.version, demo: demo, mergeFields: Template.fields, locked: key != nil, today: ledger.today, business: key == nil ? ledger.settings.businessName : ""))
+            }
+            if let key {
+                let given = req.headers["authorization"] ?? ""
+                guard given.hasPrefix("Bearer "), API.same(String(given.dropFirst(7)), key) else {
+                    return fail(401, "an access key is required")
+                }
+            }
+            return try dispatch(req.method, route, req)
+        } catch let e as RemitError {
+            return fail(e.kind == .invalid ? 400 : e.kind == .notFound ? 404 : 409, e.message)
+        } catch {
+            FileHandle.standardError.write(Data("remit: \(req.method) \(req.path) failed: \(error)\n".utf8))
+            return fail(500, "something went wrong on the server")
+        }
+    }
+
+    private func id(_ s: String) throws -> Int64 {
+        guard let v = Int64(s), v > 0 else { throw RemitError.notFound("not found") }
+        return v
+    }
+
+    private func dispatch(_ method: String, _ r: [String], _ req: HTTPRequest) throws -> HTTPResponse {
+        let currency = req.query["currency"].flatMap { $0.isEmpty ? nil : $0.uppercased() }
+        if let currency, !Money.isCurrency(currency) { throw RemitError.invalid("currency must be a three-letter code like USD") }
+        switch (method, r.count, r.first ?? "") {
+        case ("GET", 1, "overview"):
+            let overdue = try ledger.invoices(state: "overdue").filter { $0.currency == (currency ?? ledger.settings.currency) }
+            return json(Overview(
+                summary: try ledger.summary(currency: currency), cash: try ledger.cash(currency: currency),
+                aging: try ledger.aging(currency: currency).totals, forecast: try ledger.forecast(currency: currency),
+                attention: Array(overdue.sorted { $0.daysOverdue > $1.daysOverdue }.prefix(6)),
+                activity: try ledger.activity(limit: 12), business: ledger.settings.businessName))
+
+        case ("GET", 1, "settings"): return json(ledger.settings)
+        case ("PUT", 1, "settings"): return json(try ledger.updateSettings(try decode(Settings.self, req)))
+
+        case ("GET", 1, "customers"): return json(try ledger.customers(includeArchived: req.query["archived"] == "1"))
+        case ("POST", 1, "customers"): return json(try ledger.createCustomer(try decode(CustomerInput.self, req)), status: 201)
+        case ("GET", 2, "customers"):
+            let cid = try id(r[1])
+            _ = try ledger.customer(cid)
+            guard let summary = try ledger.customers(includeArchived: true).first(where: { $0.customer.id == cid }) else { throw RemitError.notFound("not found") }
+            return json(CustomerPage(summary: summary, invoices: try ledger.invoices(customerId: cid),
+                                     schedules: try ledger.schedules().filter { $0.customerId == cid }))
+        case ("PUT", 2, "customers"): return json(try ledger.updateCustomer(try id(r[1]), try decode(CustomerInput.self, req)))
+        case ("DELETE", 2, "customers"): return json(Done(result: try ledger.removeCustomer(try id(r[1]))))
+        case ("POST", 3, "customers") where r[2] == "restore": return json(try ledger.restoreCustomer(try id(r[1])))
+
+        case ("GET", 1, "invoices"):
+            return json(try ledger.invoices(state: req.query["state"], customerId: req.query["customer"].flatMap { Int64($0) }, search: req.query["q"]))
+        case ("POST", 1, "invoices"): return json(try ledger.createInvoice(try decode(InvoiceInput.self, req)), status: 201)
+        case ("GET", 2, "invoices"): return json(try ledger.invoice(try id(r[1])))
+        case ("PUT", 2, "invoices"): return json(try ledger.updateInvoice(try id(r[1]), try decode(InvoiceInput.self, req)))
+        case ("DELETE", 2, "invoices"):
+            try ledger.deleteInvoice(try id(r[1]))
+            return json(Done())
+        case ("POST", 3, "invoices"):
+            let iid = try id(r[1])
+            switch r[2] {
+            case "send": return json(try ledger.sendInvoice(iid, deliver: (req.body.isEmpty ? nil : try decode(SendInput.self, req).deliver) ?? true))
+            case "void": return json(try ledger.voidInvoice(iid))
+            case "duplicate": return json(try ledger.duplicateInvoice(iid), status: 201)
+            case "payments": return json(try ledger.recordPayment(iid, try decode(PaymentInput.self, req)), status: 201)
+            default: throw RemitError.notFound("not found")
+            }
+        case ("POST", 1, "preview"):
+            let input = try decode(PreviewInput.self, req)
+            return json(try Totals.compute(lines: input.lines, discount: input.discount ?? .none))
+
+        case ("GET", 1, "payments"): return json(try ledger.recentPayments(limit: 100))
+        case ("DELETE", 2, "payments"): return json(try ledger.deletePayment(try id(r[1])))
+
+        case ("GET", 1, "schedules"): return json(try ledger.schedules())
+        case ("POST", 1, "schedules"): return json(try ledger.createSchedule(try decode(ScheduleInput.self, req)), status: 201)
+        case ("PUT", 2, "schedules"): return json(try ledger.updateSchedule(try id(r[1]), try decode(ScheduleInput.self, req)))
+        case ("DELETE", 2, "schedules"):
+            try ledger.deleteSchedule(try id(r[1]))
+            return json(Done())
+
+        case ("GET", 1, "reminders"):
+            return json(Reminders(rules: try ledger.reminderRules(), outbox: try ledger.outbox(), mergeFields: Template.fields))
+        case ("POST", 1, "reminders"): return json(try ledger.createReminderRule(try decode(ReminderRuleInput.self, req)), status: 201)
+        case ("PUT", 2, "reminders"): return json(try ledger.updateReminderRule(try id(r[1]), try decode(ReminderRuleInput.self, req)))
+        case ("DELETE", 2, "reminders"):
+            try ledger.deleteReminderRule(try id(r[1]))
+            return json(Done())
+        case ("POST", 1, "tick"): return json(try ledger.tick())
+
+        case ("GET", 1, "bank"): return json(try ledger.bankLines(state: req.query["state"]))
+        case ("POST", 2, "bank") where r[1] == "import":
+            let input = try decode(ImportInput.self, req)
+            return json(try ledger.importStatement(name: input.name ?? "statement.csv", csv: input.csv, currency: input.currency,
+                                                   dateOrder: input.dateOrder ?? "auto"), status: 201)
+        case ("POST", 2, "bank") where r[1] == "auto": return json(Count(matched: try ledger.autoMatch()))
+        case ("POST", 3, "bank"):
+            let lid = try id(r[1])
+            switch r[2] {
+            case "apply": return json(try ledger.applyBankLine(lid, try decode(ApplyInput.self, req).allocations))
+            case "ignore": return json(try ledger.setBankLineIgnored(lid, true))
+            case "restore": return json(try ledger.setBankLineIgnored(lid, false))
+            default: throw RemitError.notFound("not found")
+            }
+
+        case ("GET", 2, "reports"):
+            switch r[1] {
+            case "aging": return json(try ledger.aging(currency: currency))
+            case "cash": return json(try ledger.cash(currency: currency, months: Int(req.query["months"] ?? "") ?? 12))
+            case "forecast": return json(try ledger.forecast(currency: currency, weeks: Int(req.query["weeks"] ?? "") ?? 8))
+            default: throw RemitError.notFound("not found")
+            }
+        case ("GET", 2, "export") where r[1] == "invoices.csv":
+            return HTTPResponse(status: 200, contentType: "text/csv; charset=utf-8", body: Data(try ledger.exportInvoicesCSV().utf8),
+                                headers: ["Content-Disposition": "attachment; filename=\"invoices.csv\"", "Cache-Control": "no-store"])
+        default:
+            throw RemitError.notFound("not found")
+        }
+    }
+}
+
+/// The page a customer sees when they open their invoice link. Everything they typed or we stored is escaped.
+public enum InvoicePage {
+    public static func escape(_ s: String) -> String {
+        var out = ""
+        for ch in s {
+            switch ch {
+            case "&": out += "&amp;"
+            case "<": out += "&lt;"
+            case ">": out += "&gt;"
+            case "\"": out += "&quot;"
+            case "'": out += "&#39;"
+            default: out.append(ch)
+            }
+        }
+        return out
+    }
+
+    static func quantity(_ milli: Int64) -> String {
+        var s = String(milli / 1000)
+        let frac = milli % 1000
+        if frac != 0 {
+            var f = String(format: "%03d", frac)
+            while f.hasSuffix("0") { f.removeLast() }
+            s += "." + f
+        }
+        return s
+    }
+
+    static func percent(_ bp: Int64) -> String {
+        bp % 100 == 0 ? "\(bp / 100)%" : String(format: "%d.%02d%%", bp / 100, bp % 100).replacingOccurrences(of: "0%", with: "%")
+    }
+
+    public static func render(_ d: InvoiceDetail, settings s: Settings) -> String {
+        let inv = d.invoice
+        let e = escape
+        let money = { (v: Int64) in e(Money.display(v, currency: inv.currency)) }
+        let block = { (text: String) in e(text).replacingOccurrences(of: "\n", with: "<br>") }
+        let status: (label: String, tone: String) = switch inv.state {
+        case "paid": ("Paid", "good")
+        case "void": ("Void", "muted")
+        case "overdue": ("Overdue by \(inv.daysOverdue) day\(inv.daysOverdue == 1 ? "" : "s")", "bad")
+        case "partial": ("Partly paid", "warn")
+        default: ("Due \(inv.dueDay.long)", "info")
+        }
+        var rows = ""
+        for line in d.lines {
+            rows += "<tr><td>\(e(line.description))</td><td class=\"num\">\(quantity(line.qtyMilli))</td><td class=\"num\">\(money(line.unitMinor))</td><td class=\"num\">\(line.taxBp > 0 ? percent(line.taxBp) : "–")</td><td class=\"num\">\(money(line.amount))</td></tr>"
+        }
+        var sums = "<div><span>Subtotal</span><span>\(money(inv.subtotal))</span></div>"
+        if inv.discountAmount > 0 {
+            let label = if case .percent(let bp) = inv.discount { "Discount (\(percent(bp)))" } else { "Discount" }
+            sums += "<div><span>\(label)</span><span>−\(money(inv.discountAmount))</span></div>"
+        }
+        for g in d.taxGroups { sums += "<div><span>Tax \(percent(g.taxBp)) on \(money(g.base))</span><span>\(money(g.tax))</span></div>" }
+        sums += "<div class=\"total\"><span>Total</span><span>\(money(inv.total))</span></div>"
+        if inv.paid > 0 { sums += "<div><span>Paid</span><span>−\(money(inv.paid))</span></div>" }
+        if inv.status == "open" { sums += "<div class=\"due\"><span>Amount due</span><span>\(money(inv.balance))</span></div>" }
+        let number = e(inv.number ?? "")
+        return """
+        <!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="robots" content="noindex"><title>Invoice \(number) · \(e(s.businessName))</title>
+        <link rel="stylesheet" href="/invoice.css"></head>
+        <body class="public"><main class="sheet">
+        <header><div><div class="biz">\(e(s.businessName))</div><div class="addr">\(block(s.businessAddress))</div><div class="addr">\(e(s.businessEmail))</div></div>
+        <div class="meta"><div class="doc">Invoice</div><div class="no">\(number)</div><span class="pill \(status.tone)">\(e(status.label))</span></div></header>
+        <section class="parties"><div><h2>Billed to</h2><div class="who">\(e(d.customer.name))</div><div class="addr">\(block(d.customer.address))</div></div>
+        <div class="dates"><div><span>Issued</span><b>\(inv.issueDay.long)</b></div><div><span>Due</span><b>\(inv.dueDay.long)</b></div></div></section>
+        <table><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Tax</th><th class="num">Amount</th></tr></thead><tbody>\(rows)</tbody></table>
+        <section class="sums">\(sums)</section>
+        \(inv.notes.isEmpty ? "" : "<section class=\"notes\"><h2>Notes</h2><p>\(block(inv.notes))</p></section>")
+        \(inv.status == "open" && !s.paymentInstructions.isEmpty ? "<section class=\"notes pay\"><h2>How to pay</h2><p>\(block(s.paymentInstructions))</p><p>Reference: <b>\(number)</b></p></section>" : "")
+        <footer><button onclick="window.print()">Print or save as PDF</button></footer>
+        </main></body></html>
+        """
+    }
+}

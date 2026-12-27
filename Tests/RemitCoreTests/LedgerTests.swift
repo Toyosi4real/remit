@@ -1,0 +1,468 @@
+import Foundation
+import Testing
+@testable import RemitCore
+
+@Suite struct CustomerTests {
+    @Test func validatesWhatItStores() throws {
+        let w = try World()
+        #expect(failure { _ = try w.ledger.createCustomer(.init(name: "  ")) } != nil)
+        #expect(failure { _ = try w.ledger.createCustomer(.init(name: "A", email: "not-an-email")) } != nil)
+        #expect(failure { _ = try w.ledger.createCustomer(.init(name: "A", email: "a@b")) } != nil)
+        #expect(failure { _ = try w.ledger.createCustomer(.init(name: "A", currency: "DOLLARS")) } != nil)
+        #expect(failure { _ = try w.ledger.createCustomer(.init(name: "A", termsDays: 400)) } != nil)
+        let c = try w.ledger.createCustomer(.init(name: "  Acme Ltd ", email: " ap@acme.example ", currency: "eur"))
+        #expect(c.name == "Acme Ltd" && c.email == "ap@acme.example" && c.currency == "EUR" && c.termsDays == 14)
+    }
+
+    @Test func currencyIsFixedOnceThereAreInvoices() throws {
+        let w = try World()
+        let c = try w.customer()
+        #expect(try w.ledger.updateCustomer(c.id, .init(name: "Acme", currency: "EUR")).currency == "EUR")
+        _ = try w.draft(c)
+        #expect(failure { _ = try w.ledger.updateCustomer(c.id, .init(name: "Acme", currency: "USD")) }?.kind == .conflict)
+    }
+
+    @Test func removingDeletesOrArchives() throws {
+        let w = try World()
+        let fresh = try w.customer("Fresh Co")
+        #expect(try w.ledger.removeCustomer(fresh.id) == "deleted")
+        let busy = try w.customer("Busy Co")
+        let inv = try w.issued(busy)
+        #expect(failure { _ = try w.ledger.removeCustomer(busy.id) }?.message.contains("1 unpaid invoice") == true)
+        try w.ledger.recordPayment(inv.id, .init(amount: 10_000))
+        #expect(try w.ledger.removeCustomer(busy.id) == "archived")
+        #expect(try w.ledger.customers().isEmpty)
+        #expect(try w.ledger.customers(includeArchived: true).count == 1)
+        #expect(failure { _ = try w.draft(busy) }?.kind == .conflict)
+        _ = try w.ledger.restoreCustomer(busy.id)
+        _ = try w.draft(busy)
+    }
+
+    @Test func summariesAddUp() throws {
+        let w = try World("2026-03-10")
+        let c = try w.customer()
+        let a = try w.issued(c, 10_000, issue: "2026-01-01", due: "2026-01-15")
+        try w.issued(c, 5_000, issue: "2026-02-01", due: "2026-02-15")
+        try w.issued(c, 2_000, issue: "2026-03-05", due: "2026-03-19")
+        try w.ledger.recordPayment(a.id, .init(amount: 10_000, day: day("2026-01-25")))
+        let s = try w.ledger.customers()[0]
+        #expect(s.outstanding == 7_000 && s.overdue == 5_000 && s.paid == 10_000)
+        #expect(s.openCount == 2 && s.invoiceCount == 3 && s.averageDaysLate == 10)
+    }
+}
+
+@Suite struct InvoiceTests {
+    @Test func aDraftHasNoNumberAndIssuingGivesTheNext() throws {
+        let w = try World()
+        let c = try w.customer()
+        let first = try w.draft(c), second = try w.draft(c), third = try w.draft(c)
+        #expect(first.number == nil && first.state == "draft")
+        // Issue out of order, delete one: the sequence has no gap.
+        #expect(try w.ledger.sendInvoice(third.id).invoice.number == "INV-0001")
+        try w.ledger.deleteInvoice(second.id)
+        #expect(try w.ledger.sendInvoice(first.id).invoice.number == "INV-0002")
+        #expect(w.ledger.settings.nextNumber == 3)
+    }
+
+    @Test func aFailedIssueDoesNotUseUpANumber() throws {
+        let w = try World()
+        let silent = try w.customer("No Email Co", email: "")
+        let d = try w.draft(silent)
+        #expect(failure { _ = try w.ledger.sendInvoice(d.id, deliver: true) }?.message.contains("no email address") == true)
+        #expect(w.ledger.settings.nextNumber == 1)
+        #expect(try w.reload(d).status == "draft")
+        #expect(try w.ledger.sendInvoice(d.id, deliver: false).invoice.number == "INV-0001")
+        let empty = try w.ledger.createInvoice(.init(customerId: silent.id, lines: [])).invoice
+        #expect(failure { _ = try w.ledger.sendInvoice(empty.id, deliver: false) } != nil)
+        let free = try w.ledger.createInvoice(.init(customerId: silent.id, lines: [w.line(0)])).invoice
+        #expect(failure { _ = try w.ledger.sendInvoice(free.id, deliver: false) }?.message.contains("nothing to pay") == true)
+    }
+
+    @Test func numbersSkipOnesAlreadyTaken() throws {
+        let w = try World()
+        let c = try w.customer()
+        try w.issued(c); try w.issued(c)
+        var s = w.ledger.settings
+        s.nextNumber = 2
+        #expect(failure { _ = try w.ledger.updateSettings(s) }?.message == "INV-0002 has already been used")
+        s.nextNumber = 10; s.numberPrefix = "HP-"
+        try w.ledger.updateSettings(s)
+        #expect(try w.issued(c).number == "HP-0010")
+        #expect(Ledger.formatNumber(prefix: "INV-", n: 123_456) == "INV-123456")
+    }
+
+    @Test func datesDefaultFromTheCustomersTerms() throws {
+        let w = try World("2026-03-10")
+        let c = try w.customer(terms: 30)
+        let d = try w.draft(c)
+        #expect(d.issueDay == day("2026-03-10") && d.dueDay == day("2026-04-09"))
+        #expect(failure { _ = try w.draft(c, issue: "2026-03-10", due: "2026-03-09") } != nil)
+    }
+
+    @Test func anIssuedInvoiceCannotBeEditedOrDeleted() throws {
+        let w = try World()
+        let c = try w.customer()
+        let d = try w.draft(c)
+        let edited = try w.ledger.updateInvoice(d.id, .init(customerId: c.id, lines: [w.line(25_000, tax: 1000)], discount: .percent(1000)))
+        #expect(edited.invoice.total == 25_000 - 2_500 + 2_250)
+        let inv = try w.ledger.sendInvoice(d.id).invoice
+        #expect(failure { _ = try w.ledger.updateInvoice(inv.id, .init(customerId: c.id, lines: [w.line(1)])) }?.kind == .conflict)
+        #expect(failure { try w.ledger.deleteInvoice(inv.id) }?.kind == .conflict)
+        #expect(failure { _ = try w.ledger.sendInvoice(inv.id) }?.message == "INV-0001 has already been issued")
+    }
+
+    @Test func paymentsMoveAnInvoiceThroughItsStates() throws {
+        let w = try World("2026-03-10")
+        let c = try w.customer()
+        let inv = try w.issued(c, 10_000)
+        #expect(inv.state == "sent" && inv.balance == 10_000)
+        #expect(failure { _ = try w.ledger.recordPayment(inv.id, .init(amount: 10_001)) }?.message.contains("more than the $100.00 still owed") == true)
+        #expect(failure { _ = try w.ledger.recordPayment(inv.id, .init(amount: 0)) } != nil)
+        #expect(failure { _ = try w.ledger.recordPayment(inv.id, .init(amount: 100, day: day("2026-03-13"))) }?.message.contains("future") == true)
+        let part = try w.ledger.recordPayment(inv.id, .init(amount: 4_000)).invoice
+        #expect(part.state == "partial" && part.balance == 6_000 && part.paid == 4_000)
+        let done = try w.ledger.recordPayment(inv.id, .init(amount: 6_000, day: day("2026-03-09"))).invoice
+        #expect(done.state == "paid" && done.balance == 0 && done.paidDay == day("2026-03-10"))
+        #expect(failure { _ = try w.ledger.recordPayment(inv.id, .init(amount: 1)) }?.kind == .conflict)
+        #expect(w.mailer.delivered.last?.subject == "Receipt for invoice INV-0001")
+    }
+
+    @Test func removingAPaymentReopensTheInvoice() throws {
+        let w = try World()
+        let c = try w.customer()
+        let inv = try w.issued(c, 10_000)
+        let paid = try w.ledger.recordPayment(inv.id, .init(amount: 10_000))
+        let reopened = try w.ledger.deletePayment(paid.payments[0].id).invoice
+        #expect(reopened.status == "open" && reopened.balance == 10_000 && reopened.paidAt == nil)
+        #expect(try w.ledger.invoice(inv.id).events.first?.kind == "reopened")
+        #expect(failure { _ = try w.ledger.deletePayment(999) }?.kind == .notFound)
+    }
+
+    @Test func overdueFollowsTheClock() throws {
+        let w = try World("2026-03-10")
+        let c = try w.customer()
+        let inv = try w.issued(c, 10_000, due: "2026-03-20")
+        w.go("2026-03-20")
+        #expect(try w.reload(inv).state == "sent")
+        w.go("2026-03-25")
+        let late = try w.reload(inv)
+        #expect(late.state == "overdue" && late.daysOverdue == 5)
+        #expect(try w.ledger.invoices(state: "overdue").count == 1)
+        #expect(try w.ledger.invoices(state: "unpaid").count == 1)
+        #expect(try w.ledger.invoices(search: "acme").count == 1)
+        #expect(try w.ledger.invoices(search: "inv-0002").isEmpty)
+    }
+
+    @Test func voidingHasRules() throws {
+        let w = try World()
+        let c = try w.customer()
+        let d = try w.draft(c)
+        #expect(failure { _ = try w.ledger.voidInvoice(d.id) }?.message == "a draft can be deleted, not voided")
+        let inv = try w.issued(c)
+        try w.ledger.recordPayment(inv.id, .init(amount: 1))
+        #expect(failure { _ = try w.ledger.voidInvoice(inv.id) }?.message.contains("payments recorded") == true)
+        let other = try w.issued(c)
+        let voided = try w.ledger.voidInvoice(other.id).invoice
+        #expect(voided.state == "void" && voided.balance == 0 && voided.number == "INV-0002")
+        #expect(try w.ledger.customers()[0].outstanding == 9_999)
+    }
+
+    @Test func theCustomerLinkRecordsTheFirstViewOnly() throws {
+        let w = try World()
+        let c = try w.customer()
+        let d = try w.draft(c)
+        #expect(failure { _ = try w.ledger.publicInvoice(token: d.token) }?.kind == .notFound)
+        #expect(failure { _ = try w.ledger.publicInvoice(token: "nope") }?.kind == .notFound)
+        let inv = try w.ledger.sendInvoice(d.id).invoice
+        #expect(try w.ledger.publicInvoice(token: inv.token).invoice.state == "viewed")
+        _ = try w.ledger.publicInvoice(token: inv.token)
+        #expect(try w.ledger.invoice(inv.id).events.filter { $0.kind == "viewed" }.count == 1)
+        let other = try w.issued(c)
+        #expect(inv.token.count == 24 && inv.token != other.token)
+    }
+
+    @Test func duplicatingMakesAFreshDraft() throws {
+        let w = try World("2026-03-10")
+        let c = try w.customer()
+        let inv = try w.issued(c, 7_500, issue: "2026-01-01", due: "2026-01-15")
+        let copy = try w.ledger.duplicateInvoice(inv.id)
+        #expect(copy.invoice.status == "draft" && copy.invoice.number == nil && copy.invoice.total == 7_500)
+        #expect(copy.invoice.issueDay == day("2026-03-10") && copy.lines.count == 1)
+    }
+
+    @Test func aMailFailureNeverLosesTheInvoice() throws {
+        let w = try World()
+        let c = try w.customer()
+        w.mailer.failing = true
+        let inv = try w.issued(c)
+        #expect(inv.status == "open" && inv.number == "INV-0001")
+        let out = try w.ledger.outbox()
+        #expect(out.count == 1 && out[0].status == "failed" && out[0].error.contains("refused"))
+        #expect(try w.ledger.invoice(inv.id).events.contains { $0.kind == "email_failed" })
+    }
+
+    @Test func survivesARestart() throws {
+        let path = NSTemporaryDirectory() + "remit-test-\(UUID().uuidString).sqlite"
+        defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) } }
+        var id: Int64 = 0
+        do {
+            let w = try World(path: path)
+            var s = w.ledger.settings
+            s.businessName = "Persisted Ltd"
+            try w.ledger.updateSettings(s)
+            let inv = try w.issued(try w.customer(), 12_345)
+            try w.ledger.recordPayment(inv.id, .init(amount: 345))
+            id = inv.id
+        }
+        let again = try World(path: path)
+        let inv = try again.ledger.invoice(id)
+        #expect(inv.invoice.number == "INV-0001" && inv.invoice.balance == 12_000 && inv.payments.count == 1)
+        #expect(again.ledger.settings.businessName == "Persisted Ltd" && again.ledger.settings.nextNumber == 2)
+        #expect(try again.ledger.reminderRules().count == 4)
+    }
+
+    @Test func settingsAreValidated() throws {
+        let w = try World()
+        var s = w.ledger.settings
+        s.timezone = "Mars/Olympus"
+        #expect(failure { _ = try w.ledger.updateSettings(s) }?.message.contains("not a time zone") == true)
+        s = w.ledger.settings; s.currency = "usd"
+        #expect(failure { _ = try w.ledger.updateSettings(s) } != nil)
+        s = w.ledger.settings; s.baseUrl = "ftp://example.com"
+        #expect(failure { _ = try w.ledger.updateSettings(s) } != nil)
+        s = w.ledger.settings; s.baseUrl = "https://pay.example.com//"
+        #expect(try w.ledger.updateSettings(s).baseUrl == "https://pay.example.com")
+        #expect(try w.ledger.invoice(try w.issued(try w.customer()).id).link.hasPrefix("https://pay.example.com/i/"))
+    }
+}
+
+@Suite struct ReminderTests {
+    private func subjects(_ w: World) throws -> [String] {
+        try w.ledger.outbox().filter { $0.kind == "reminder" }.map(\.subject)
+    }
+
+    @Test func sendsEachReminderOnceOnItsDay() throws {
+        let w = try World("2026-03-10")
+        let inv = try w.issued(try w.customer(), 10_000, due: "2026-03-24")
+        w.go("2026-03-20")
+        #expect(try w.ledger.tick().remindersSent == 0)
+        w.go("2026-03-21")
+        #expect(try w.ledger.tick().remindersSent == 1)
+        #expect(try w.ledger.tick().remindersSent == 0)
+        #expect(try subjects(w) == ["Invoice INV-0001 is due on 24 March 2026"])
+        w.go("2026-03-25")
+        #expect(try w.ledger.tick().remindersSent == 1)
+        #expect(w.mailer.delivered.last?.body.contains("$100.00") == true)
+        #expect(w.mailer.delivered.last?.body.contains("/i/" + inv.token) == true)
+        w.go("2026-03-31")
+        #expect(try w.ledger.tick().remindersSent == 1)
+        #expect(try subjects(w).first == "Reminder: invoice INV-0001 is 7 days overdue")
+    }
+
+    @Test func neverChasesAPaidOrVoidInvoice() throws {
+        let w = try World("2026-03-10")
+        let c = try w.customer()
+        let paid = try w.issued(c, 10_000, due: "2026-03-24")
+        let voided = try w.issued(c, 10_000, due: "2026-03-24")
+        _ = try w.draft(c, 10_000, due: "2026-03-24")
+        try w.ledger.recordPayment(paid.id, .init(amount: 10_000))
+        try w.ledger.voidInvoice(voided.id)
+        w.go("2026-04-30")
+        #expect(try w.ledger.tick() == TickResult())
+    }
+
+    @Test func afterDowntimeOnlyTheLatestReminderGoesOut() throws {
+        let w = try World("2026-03-10")
+        try w.issued(try w.customer(), 10_000, due: "2026-03-24")
+        // Nothing ran for five weeks: "due soon", "overdue", "7 days" and "final" have all come due.
+        w.go("2026-04-20")
+        let r = try w.ledger.tick()
+        #expect(r.remindersSent == 1 && r.remindersSkipped == 2)
+        #expect(try subjects(w) == ["Final reminder: invoice INV-0001"])
+        #expect(try w.ledger.tick() == TickResult())
+    }
+
+    @Test func aDueSoonNoteIsNotSentOnceOverdue() throws {
+        let w = try World("2026-03-10")
+        try w.issued(try w.customer(), 10_000, due: "2026-03-24")
+        w.go("2026-03-25")
+        let r = try w.ledger.tick()
+        #expect(r.remindersSent == 1 && r.remindersSkipped == 0)
+        #expect(try subjects(w) == ["Invoice INV-0001 is now overdue"])
+    }
+
+    @Test func aReminderWhoseDayHadPassedWhenTheInvoiceWentOutIsHeldBack() throws {
+        let w = try World("2026-03-10")
+        // Due in two days: the "three days before" reminder's day was already gone when it was issued.
+        let inv = try w.issued(try w.customer(), 10_000, due: "2026-03-12")
+        w.go("2026-03-11")
+        #expect(try w.ledger.tick() == TickResult())
+        #expect(try w.ledger.invoice(inv.id).nextReminder == UpcomingReminder(day: day("2026-03-13"), subject: "Invoice INV-0001 is now overdue"))
+    }
+
+    @Test func aCustomerWithoutEmailIsReportedOnceNotEveryMinute() throws {
+        let w = try World("2026-03-10")
+        let inv = try w.issued(try w.customer("Quiet Co", email: ""), 10_000, due: "2026-03-24")
+        w.go("2026-03-25")
+        #expect(try w.ledger.tick().remindersFailed == 1)
+        #expect(try w.ledger.tick() == TickResult())
+        #expect(try w.ledger.invoice(inv.id).events.first?.detail == "Reminder not sent: no email address")
+    }
+
+    @Test func deliveryFailuresRetryWithBackoffThenGiveUp() throws {
+        let w = try World("2026-03-10")
+        try w.issued(try w.customer(), 10_000, due: "2026-03-24")
+        w.go("2026-03-25")
+        w.mailer.failing = true
+        #expect(try w.ledger.tick().remindersFailed == 1)
+        #expect(try w.ledger.tick() == TickResult())          // inside the first hour: wait
+        w.box.now += 3601
+        #expect(try w.ledger.tick().remindersFailed == 1)
+        w.box.now += 3601
+        #expect(try w.ledger.tick() == TickResult())          // second wait is two hours
+        w.box.now += 3601
+        #expect(try w.ledger.tick().remindersFailed == 1)
+        w.mailer.failing = false
+        w.box.now += 86_400
+        #expect(try w.ledger.tick() == TickResult())          // three strikes: recorded as failed, not retried forever
+        #expect(try w.ledger.outbox().filter { $0.status == "failed" }.count == 3)
+    }
+
+    @Test func aRetrySucceedsWhenTheMailServerComesBack() throws {
+        let w = try World("2026-03-10")
+        try w.issued(try w.customer(), 10_000, due: "2026-03-24")
+        w.go("2026-03-25")
+        w.mailer.failing = true
+        _ = try w.ledger.tick()
+        w.mailer.failing = false
+        w.box.now += 3601
+        #expect(try w.ledger.tick().remindersSent == 1)
+        #expect(try w.ledger.tick() == TickResult())
+    }
+
+    @Test func rulesAreChecked() throws {
+        let w = try World()
+        #expect(failure { _ = try w.ledger.createReminderRule(.init(offsetDays: 3, subject: "Hi {{customer.nmae}}", body: "x")) }?.message == "unknown merge field: {{customer.nmae}}")
+        #expect(failure { _ = try w.ledger.createReminderRule(.init(offsetDays: 3, subject: "Hi", body: "Pay {{amount_due")) }?.message == "a {{ is never closed with }}")
+        #expect(failure { _ = try w.ledger.createReminderRule(.init(offsetDays: 7, subject: "Hi", body: "x")) }?.kind == .conflict)
+        #expect(failure { _ = try w.ledger.createReminderRule(.init(offsetDays: 400, subject: "Hi", body: "x")) } != nil)
+        let rule = try w.ledger.createReminderRule(.init(offsetDays: 3, subject: "{{ invoice.number }} please", body: "{{amount_due}}"))
+        _ = try w.ledger.updateReminderRule(rule.id, .init(offsetDays: 3, subject: "Later", body: "x", active: false))
+        #expect(try w.ledger.reminderRules().map(\.offsetDays) == [-3, 1, 3, 7, 21])
+        try w.ledger.deleteReminderRule(rule.id)
+        #expect(failure { try w.ledger.deleteReminderRule(rule.id) }?.kind == .notFound)
+        #expect(Template.render("{{a}} and {{ b }} and {{c}}", ["a": "1", "b": "2"]) == "1 and 2 and {{c}}")
+    }
+
+    @Test func anInactiveRuleIsNotSent() throws {
+        let w = try World("2026-03-10")
+        try w.issued(try w.customer(), 10_000, due: "2026-03-24")
+        for rule in try w.ledger.reminderRules() {
+            _ = try w.ledger.updateReminderRule(rule.id, .init(offsetDays: rule.offsetDays, subject: rule.subject, body: rule.body, active: false))
+        }
+        w.go("2026-04-30")
+        #expect(try w.ledger.tick() == TickResult())
+    }
+}
+
+@Suite struct ScheduleTests {
+    private func retainer(_ w: World, _ c: Customer, next: String, interval: String = "monthly", end: String? = nil, auto: Bool = true) throws -> Schedule {
+        try w.ledger.createSchedule(.init(customerId: c.id, name: "Retainer", interval: interval, nextDay: day(next), endDay: end.map(day),
+                                          termsDays: 14, autoSend: auto, lines: [w.line(50_000, tax: 2000)]))
+    }
+
+    @Test func billsOnTheDayAndNotBefore() throws {
+        let w = try World("2026-03-10")
+        let s = try retainer(w, try w.customer(), next: "2026-03-15")
+        #expect(s.amount == 60_000)
+        #expect(try w.ledger.tick().invoicesGenerated == 0)
+        w.go("2026-03-15")
+        #expect(try w.ledger.tick().invoicesGenerated == 1)
+        #expect(try w.ledger.tick().invoicesGenerated == 0)
+        let inv = try w.ledger.invoices()[0]
+        #expect(inv.number == "INV-0001" && inv.state == "sent" && inv.total == 60_000 && inv.dueDay == day("2026-03-29") && inv.scheduleId == s.id)
+        #expect(try w.ledger.schedule(s.id).nextDay == day("2026-04-15"))
+        #expect(w.mailer.delivered.count == 1)
+    }
+
+    @Test func catchesUpEachMissedPeriodWithItsOwnDate() throws {
+        let w = try World("2026-01-31")
+        let s = try retainer(w, try w.customer(), next: "2026-01-31")
+        w.go("2026-04-02")
+        #expect(try w.ledger.tick().invoicesGenerated == 3)
+        #expect(try w.ledger.invoices().map(\.issueDay).sorted() == [day("2026-01-31"), day("2026-02-28"), day("2026-03-31")])
+        let after = try w.ledger.schedule(s.id)
+        #expect(after.nextDay == day("2026-04-30") && after.generated == 3 && after.active)
+    }
+
+    @Test func otherIntervals() throws {
+        let w = try World("2026-03-02")
+        let c = try w.customer()
+        let weekly = try retainer(w, c, next: "2026-03-02", interval: "weekly")
+        let quarterly = try retainer(w, c, next: "2026-03-02", interval: "quarterly")
+        let yearly = try retainer(w, c, next: "2026-03-02", interval: "yearly")
+        _ = try w.ledger.tick()
+        #expect(try w.ledger.schedule(weekly.id).nextDay == day("2026-03-09"))
+        #expect(try w.ledger.schedule(quarterly.id).nextDay == day("2026-06-02"))
+        #expect(try w.ledger.schedule(yearly.id).nextDay == day("2027-03-02"))
+        #expect(failure { _ = try retainer(w, c, next: "2026-03-02", interval: "fortnightly") } != nil)
+    }
+
+    @Test func stopsAtItsEndDate() throws {
+        let w = try World("2026-01-10")
+        let s = try retainer(w, try w.customer(), next: "2026-01-10", end: "2026-02-20")
+        w.go("2026-06-01")
+        #expect(try w.ledger.tick().invoicesGenerated == 2)
+        #expect(try w.ledger.schedule(s.id).active == false)
+        #expect(try w.ledger.tick().invoicesGenerated == 0)
+    }
+
+    @Test func aMistypedStartDateCannotFloodACustomer() throws {
+        let w = try World("2026-03-10")
+        _ = try retainer(w, try w.customer(), next: "2016-03-10", interval: "weekly")
+        #expect(try w.ledger.tick().invoicesGenerated == 36)
+    }
+
+    @Test func canLeaveDraftsForReview() throws {
+        let w = try World("2026-03-10")
+        _ = try retainer(w, try w.customer(), next: "2026-03-10", auto: false)
+        _ = try w.ledger.tick()
+        #expect(try w.ledger.invoices()[0].state == "draft")
+        #expect(w.mailer.delivered.isEmpty)
+    }
+
+    @Test func issuesWithoutEmailWhenThereIsNoAddress() throws {
+        let w = try World("2026-03-10")
+        _ = try retainer(w, try w.customer("Quiet Co", email: ""), next: "2026-03-10")
+        #expect(try w.ledger.tick().invoicesGenerated == 1)
+        #expect(try w.ledger.invoices()[0].state == "sent")
+        #expect(try w.ledger.outbox().isEmpty)
+    }
+
+    @Test func archivingACustomerPausesTheirSchedules() throws {
+        let w = try World("2026-03-10")
+        let c = try w.customer()
+        let s = try retainer(w, c, next: "2026-03-10")
+        _ = try w.ledger.tick()
+        try w.ledger.recordPayment(try w.ledger.invoices()[0].id, .init(amount: 60_000))
+        #expect(try w.ledger.removeCustomer(c.id) == "archived")
+        w.go("2026-06-10")
+        #expect(try w.ledger.tick().invoicesGenerated == 0)
+        #expect(try w.ledger.schedule(s.id).active == false)
+    }
+
+    @Test func editingKeepsOrMovesTheAnchor() throws {
+        let w = try World("2026-01-31")
+        let c = try w.customer()
+        let s = try retainer(w, c, next: "2026-01-31")
+        _ = try w.ledger.tick()   // next is now 28 Feb, anchored to the 31st
+        let same = ScheduleInput(customerId: c.id, name: "Renamed", interval: "monthly", nextDay: day("2026-02-28"), lines: [w.line(1_000)])
+        _ = try w.ledger.updateSchedule(s.id, same)
+        w.go("2026-02-28"); _ = try w.ledger.tick()
+        #expect(try w.ledger.schedule(s.id).nextDay == day("2026-03-31"))
+        let moved = ScheduleInput(customerId: c.id, name: "Renamed", interval: "monthly", nextDay: day("2026-03-15"), lines: [w.line(1_000)])
+        _ = try w.ledger.updateSchedule(s.id, moved)
+        w.go("2026-03-15"); _ = try w.ledger.tick()
+        #expect(try w.ledger.schedule(s.id).nextDay == day("2026-04-15"))
+    }
+}

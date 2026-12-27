@@ -1,0 +1,343 @@
+import Foundation
+
+extension Ledger {
+    static let invoiceSelect = "SELECT i.*, c.name AS customer_name FROM invoices i JOIN customers c ON c.id = i.customer_id"
+
+    func invoice(from r: Row, today: Day) -> Invoice {
+        let status = r.text("status")
+        let total = r.int("total"), paid = r.int("paid")
+        let due = r.day("due_day")
+        let overdue = status == "open" && due < today
+        let state: String
+        switch status {
+        case "open": state = overdue ? "overdue" : paid > 0 ? "partial" : r.optInt("viewed_at") != nil ? "viewed" : "sent"
+        default: state = status
+        }
+        return Invoice(
+            id: r.int("id"), number: r.optText("number"), customerId: r.int("customer_id"),
+            customerName: r.text("customer_name"), status: status, state: state, currency: r.text("currency"),
+            issueDay: r.day("issue_day"), dueDay: due,
+            discount: Discount.make(kind: r.text("discount_kind"), value: r.int("discount_value")),
+            notes: r.text("notes"), token: r.text("token"), sentAt: r.optInt("sent_at"), viewedAt: r.optInt("viewed_at"),
+            paidAt: r.optInt("paid_at"), paidDay: r.optDay("paid_day"), voidedAt: r.optInt("voided_at"),
+            createdAt: r.int("created_at"), scheduleId: r.optInt("schedule_id"), subtotal: r.int("subtotal"),
+            discountAmount: r.int("discount"), tax: r.int("tax"), total: total, paid: paid,
+            balance: status == "open" ? total - paid : 0, daysOverdue: overdue ? Int64(today.n - due.n) : 0)
+    }
+
+    func invoiceRow(_ id: Int64) throws -> Row {
+        guard let row = try db.one(Ledger.invoiceSelect + " WHERE i.id = ?", [.int(id)]) else {
+            throw RemitError.notFound("no invoice with id \(id)")
+        }
+        return row
+    }
+
+    func label(_ r: Row) -> String { r.optText("number") ?? "the draft" }
+
+    public func invoice(_ id: Int64) throws -> InvoiceDetail {
+        try locked { try detail(try invoiceRow(id)) }
+    }
+
+    func detail(_ row: Row) throws -> InvoiceDetail {
+        let inv = invoice(from: row, today: today)
+        let lines = try db.query("SELECT * FROM invoice_lines WHERE invoice_id = ? ORDER BY position", [.int(inv.id)]).map {
+            InvoiceLine(description: $0.text("description"), qtyMilli: $0.int("qty_milli"), unitMinor: $0.int("unit_minor"),
+                        taxBp: $0.int("tax_bp"), amount: $0.int("amount"))
+        }
+        let totals = try Totals.compute(
+            lines: lines.map { LineInput(description: $0.description, qtyMilli: $0.qtyMilli, unitMinor: $0.unitMinor, taxBp: $0.taxBp) },
+            discount: inv.discount)
+        let events = try db.query("""
+            SELECT e.*, i.number, c.name AS customer_name FROM events e
+            JOIN invoices i ON i.id = e.invoice_id JOIN customers c ON c.id = i.customer_id
+            WHERE e.invoice_id = ? ORDER BY e.id DESC
+            """, [.int(inv.id)]).map(event)
+        return InvoiceDetail(invoice: inv, customer: try customer(inv.customerId), lines: lines, taxGroups: totals.taxGroups,
+                             payments: try payments(where: "p.invoice_id = ?", [.int(inv.id)]), events: events,
+                             link: settings.baseUrl + "/i/" + inv.token, nextReminder: try upcomingReminder(for: inv))
+    }
+
+    func payments(where clause: String, _ binds: [SQLValue], limit: Int = 1000) throws -> [Payment] {
+        try db.query("""
+            SELECT p.*, i.number, i.currency, c.name AS customer_name FROM payments p
+            JOIN invoices i ON i.id = p.invoice_id JOIN customers c ON c.id = i.customer_id
+            WHERE \(clause) ORDER BY p.day DESC, p.id DESC LIMIT \(limit)
+            """, binds).map { r in
+            Payment(id: r.int("id"), invoiceId: r.int("invoice_id"), invoiceNumber: r.text("number"),
+                    customerName: r.text("customer_name"), amount: r.int("amount"), currency: r.text("currency"),
+                    day: r.day("day"), method: r.text("method"), reference: r.text("reference"),
+                    bankLineId: r.optInt("bank_line_id"), createdAt: r.int("created_at"))
+        }
+    }
+
+    public func recentPayments(limit: Int = 50) throws -> [Payment] {
+        try locked { try payments(where: "1 = 1", [], limit: limit) }
+    }
+
+    /// `state` is one of the states an invoice reports, or "unpaid" for everything still owed.
+    public func invoices(state: String? = nil, customerId: Int64? = nil, search: String? = nil) throws -> [Invoice] {
+        try locked {
+            let today = self.today
+            var clause = " WHERE 1 = 1"
+            var binds: [SQLValue] = []
+            if let customerId { clause += " AND i.customer_id = ?"; binds.append(.int(customerId)) }
+            var all = try db.query(Ledger.invoiceSelect + clause + " ORDER BY i.issue_day DESC, i.id DESC", binds)
+                .map { invoice(from: $0, today: today) }
+            if let state, !state.isEmpty, state != "all" {
+                all = all.filter { state == "unpaid" ? $0.status == "open" : $0.state == state }
+            }
+            if let q = search?.trimmingCharacters(in: .whitespaces).lowercased(), !q.isEmpty {
+                all = all.filter { ($0.number ?? "draft").lowercased().contains(q) || $0.customerName.lowercased().contains(q) }
+            }
+            return all
+        }
+    }
+
+    private struct CleanInvoice {
+        var customer: Customer
+        var issue: Day
+        var due: Day
+        var lines: [LineInput]
+        var discount: Discount
+        var notes: String
+        var totals: Totals
+    }
+
+    private func clean(_ input: InvoiceInput) throws -> CleanInvoice {
+        let customer = try customer(input.customerId)
+        guard !customer.archived else { throw RemitError.conflict("\(customer.name) is archived; restore them to invoice them") }
+        let issue = input.issueDay ?? today
+        let due = input.dueDay ?? issue.adding(days: Int(customer.termsDays))
+        guard due >= issue else { throw RemitError.invalid("the due date cannot be before the issue date") }
+        guard due.n - issue.n <= 3660 else { throw RemitError.invalid("the due date is more than ten years after the issue date") }
+        let lines = try input.lines.enumerated().map { i, line in
+            var l = line
+            l.description = l.description.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !l.description.isEmpty, l.description.count <= 500 else {
+                throw RemitError.invalid("line \(i + 1): a description is required (500 characters at most)")
+            }
+            return l
+        }
+        let discount = input.discount ?? .none
+        let notes = (input.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard notes.count <= 2000 else { throw RemitError.invalid("notes can be 2,000 characters at most") }
+        return CleanInvoice(customer: customer, issue: issue, due: due, lines: lines, discount: discount, notes: notes,
+                            totals: try Totals.compute(lines: lines, discount: discount))
+    }
+
+    private func writeLines(_ id: Int64, _ c: CleanInvoice) throws {
+        try db.run("DELETE FROM invoice_lines WHERE invoice_id = ?", [.int(id)])
+        for (i, line) in c.lines.enumerated() {
+            try db.run("INSERT INTO invoice_lines(invoice_id, position, description, qty_milli, unit_minor, tax_bp, amount) VALUES(?,?,?,?,?,?,?)",
+                       [.int(id), .of(i), .text(line.description), .int(line.qtyMilli), .int(line.unitMinor), .int(line.taxBp), .int(c.totals.lineAmounts[i])])
+        }
+    }
+
+    @discardableResult
+    public func createInvoice(_ input: InvoiceInput, scheduleId: Int64? = nil) throws -> InvoiceDetail {
+        try write {
+            let c = try clean(input)
+            let id = try db.run("""
+                INSERT INTO invoices(customer_id, status, currency, issue_day, due_day, discount_kind, discount_value, notes,
+                  token, created_at, schedule_id, subtotal, discount, tax, total)
+                VALUES(?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, [.int(c.customer.id), .text(c.customer.currency), .of(c.issue), .of(c.due), .text(c.discount.kind),
+                      .int(c.discount.value), .text(c.notes), .text(Ledger.token()), .int(now), .of(scheduleId),
+                      .int(c.totals.subtotal), .int(c.totals.discount), .int(c.totals.tax), .int(c.totals.total)])
+            try writeLines(id, c)
+            try log(id, "created", scheduleId == nil ? "Draft created" : "Draft created by a recurring schedule")
+            return try detail(try invoiceRow(id))
+        }
+    }
+
+    @discardableResult
+    public func updateInvoice(_ id: Int64, _ input: InvoiceInput) throws -> InvoiceDetail {
+        try write {
+            let row = try invoiceRow(id)
+            guard row.text("status") == "draft" else {
+                throw RemitError.conflict("\(label(row)) has been issued and cannot be edited; void it and issue a corrected copy")
+            }
+            let c = try clean(input)
+            try db.run("""
+                UPDATE invoices SET customer_id=?, currency=?, issue_day=?, due_day=?, discount_kind=?, discount_value=?, notes=?,
+                  subtotal=?, discount=?, tax=?, total=? WHERE id=?
+                """, [.int(c.customer.id), .text(c.customer.currency), .of(c.issue), .of(c.due), .text(c.discount.kind),
+                      .int(c.discount.value), .text(c.notes), .int(c.totals.subtotal), .int(c.totals.discount),
+                      .int(c.totals.tax), .int(c.totals.total), .int(id)])
+            try writeLines(id, c)
+            return try detail(try invoiceRow(id))
+        }
+    }
+
+    public func deleteInvoice(_ id: Int64) throws {
+        try write {
+            let row = try invoiceRow(id)
+            guard row.text("status") == "draft" else {
+                throw RemitError.conflict("\(label(row)) has been issued; it can be voided but not deleted")
+            }
+            try db.run("DELETE FROM events WHERE invoice_id = ?", [.int(id)])
+            try db.run("DELETE FROM invoices WHERE id = ?", [.int(id)])
+        }
+    }
+
+    /// Issues a draft: gives it the next number and makes it payable. With `deliver`, also emails the customer.
+    /// The number and the status change are one transaction, so a failed issue never burns a number.
+    @discardableResult
+    public func sendInvoice(_ id: Int64, deliver: Bool = true) throws -> InvoiceDetail {
+        try write {
+            let row = try invoiceRow(id)
+            guard row.text("status") == "draft" else { throw RemitError.conflict("\(label(row)) has already been issued") }
+            guard try db.scalar("SELECT COUNT(*) FROM invoice_lines WHERE invoice_id = ?", [.int(id)]) > 0 else {
+                throw RemitError.invalid("add at least one line before issuing")
+            }
+            guard row.int("total") > 0 else { throw RemitError.invalid("an invoice with nothing to pay cannot be issued") }
+            let customer = try customer(row.int("customer_id"))
+            if deliver, customer.email.isEmpty {
+                throw RemitError.invalid("\(customer.name) has no email address; add one, or issue without emailing")
+            }
+            var s = settings
+            var number = Ledger.formatNumber(prefix: s.numberPrefix, n: s.nextNumber)
+            while try db.scalar("SELECT COUNT(*) FROM invoices WHERE number = ?", [.text(number)]) > 0 {
+                s.nextNumber += 1
+                number = Ledger.formatNumber(prefix: s.numberPrefix, n: s.nextNumber)
+            }
+            s.nextNumber += 1
+            try storeSettings(s)
+            try db.run("UPDATE invoices SET status = 'open', number = ?, sent_at = ? WHERE id = ?", [.text(number), .int(now), .int(id)])
+            try log(id, "issued", "Issued as \(number)")
+            if deliver {
+                let inv = invoice(from: try invoiceRow(id), today: today)
+                let ok = try mail(to: customer.email,
+                                  subject: "Invoice \(number) from \(s.businessName)",
+                                  body: Template.render(Ledger.invoiceEmail, fields(inv, customer)),
+                                  kind: "invoice", invoiceId: id)
+                try log(id, ok ? "emailed" : "email_failed", ok ? "Emailed to \(customer.email)" : "Email to \(customer.email) failed")
+            }
+            return try detail(try invoiceRow(id))
+        }
+    }
+
+    static let invoiceEmail = "Hi {{customer.name}},\n\nHere is invoice {{invoice.number}} for {{invoice.total}}, due on {{due_date}}.\n\nView it here: {{link}}\n\nThank you,\n{{business.name}}"
+    static let receiptEmail = "Hi {{customer.name}},\n\nWe have received your payment for invoice {{invoice.number}}. It is now paid in full.\n\nThank you,\n{{business.name}}"
+
+    func fields(_ inv: Invoice, _ customer: Customer) -> [String: String] {
+        let s = settings
+        return [
+            "customer.name": customer.name,
+            "invoice.number": inv.number ?? "draft",
+            "invoice.total": Money.display(inv.total, currency: inv.currency),
+            "amount_due": Money.display(inv.balance, currency: inv.currency),
+            "due_date": inv.dueDay.long,
+            "days_overdue": String(inv.daysOverdue),
+            "link": s.baseUrl + "/i/" + inv.token,
+            "business.name": s.businessName,
+        ]
+    }
+
+    @discardableResult
+    public func voidInvoice(_ id: Int64) throws -> InvoiceDetail {
+        try write {
+            let row = try invoiceRow(id)
+            guard row.text("status") == "open" else {
+                throw RemitError.conflict(row.text("status") == "draft" ? "a draft can be deleted, not voided" : "\(label(row)) is \(row.text("status")) and cannot be voided")
+            }
+            guard row.int("paid") == 0 else {
+                throw RemitError.conflict("\(label(row)) has payments recorded; remove them before voiding")
+            }
+            try db.run("UPDATE invoices SET status = 'void', voided_at = ? WHERE id = ?", [.int(now), .int(id)])
+            try log(id, "voided", "Voided")
+            return try detail(try invoiceRow(id))
+        }
+    }
+
+    /// A new draft with the same customer, lines, discount and notes, dated today.
+    @discardableResult
+    public func duplicateInvoice(_ id: Int64) throws -> InvoiceDetail {
+        try write {
+            let d = try detail(try invoiceRow(id))
+            return try createInvoice(InvoiceInput(
+                customerId: d.invoice.customerId,
+                lines: d.lines.map { LineInput(description: $0.description, qtyMilli: $0.qtyMilli, unitMinor: $0.unitMinor, taxBp: $0.taxBp) },
+                discount: d.invoice.discount, notes: d.invoice.notes))
+        }
+    }
+
+    /// Records money received. A payment can never take an invoice past its total.
+    @discardableResult
+    public func recordPayment(_ invoiceId: Int64, _ input: PaymentInput, bankLineId: Int64? = nil) throws -> InvoiceDetail {
+        try write {
+            let row = try invoiceRow(invoiceId)
+            guard row.text("status") == "open" else {
+                throw RemitError.conflict("\(label(row)) is \(row.text("status")); payments can only be recorded on an unpaid invoice")
+            }
+            let currency = row.text("currency")
+            let balance = row.int("total") - row.int("paid")
+            guard input.amount > 0 else { throw RemitError.invalid("the payment amount must be more than zero") }
+            guard input.amount <= balance else {
+                throw RemitError.invalid("\(Money.display(input.amount, currency: currency)) is more than the \(Money.display(balance, currency: currency)) still owed on \(label(row))")
+            }
+            let day = input.day ?? today
+            guard day <= today.adding(days: 1) else { throw RemitError.invalid("the payment date is in the future") }
+            let method = (input.method ?? "bank transfer").trimmingCharacters(in: .whitespaces)
+            let reference = (input.reference ?? "").trimmingCharacters(in: .whitespaces)
+            guard method.count <= 40, reference.count <= 200 else { throw RemitError.invalid("method or reference is too long") }
+            try db.run("INSERT INTO payments(invoice_id, amount, day, method, reference, bank_line_id, created_at) VALUES(?,?,?,?,?,?,?)",
+                       [.int(invoiceId), .int(input.amount), .of(day), .text(method), .text(reference), .of(bankLineId), .int(now)])
+            try log(invoiceId, "payment", "Payment of \(Money.display(input.amount, currency: currency)) recorded")
+            try settle(invoiceId)
+            return try detail(try invoiceRow(invoiceId))
+        }
+    }
+
+    /// Recomputes what has been paid from the payment rows, and moves the invoice between open and paid to match.
+    private func settle(_ invoiceId: Int64) throws {
+        let row = try invoiceRow(invoiceId)
+        let sums = try db.one("SELECT COALESCE(SUM(amount), 0) AS paid, MAX(day) AS last FROM payments WHERE invoice_id = ?", [.int(invoiceId)])!
+        let paid = sums.int("paid")
+        if paid >= row.int("total") {
+            try db.run("UPDATE invoices SET paid = ?, status = 'paid', paid_at = ?, paid_day = ? WHERE id = ?",
+                       [.int(paid), .int(now), .of(sums.optDay("last")), .int(invoiceId)])
+            if row.text("status") != "paid" {
+                try log(invoiceId, "paid", "Paid in full")
+                let customer = try customer(row.int("customer_id"))
+                if settings.sendReceipts, !customer.email.isEmpty {
+                    let inv = invoice(from: try invoiceRow(invoiceId), today: today)
+                    try mail(to: customer.email, subject: "Receipt for invoice \(inv.number ?? "")",
+                             body: Template.render(Ledger.receiptEmail, fields(inv, customer)), kind: "receipt", invoiceId: invoiceId)
+                }
+            }
+        } else {
+            try db.run("UPDATE invoices SET paid = ?, status = 'open', paid_at = NULL, paid_day = NULL WHERE id = ?", [.int(paid), .int(invoiceId)])
+            if row.text("status") == "paid" { try log(invoiceId, "reopened", "Reopened: a payment was removed") }
+        }
+    }
+
+    /// Removes a payment recorded by mistake. The invoice reopens if it was paid; a matched bank line is freed.
+    @discardableResult
+    public func deletePayment(_ id: Int64) throws -> InvoiceDetail {
+        try write {
+            guard let p = try db.one("SELECT * FROM payments WHERE id = ?", [.int(id)]) else {
+                throw RemitError.notFound("no payment with id \(id)")
+            }
+            let row = try invoiceRow(p.int("invoice_id"))
+            try db.run("DELETE FROM payments WHERE id = ?", [.int(id)])
+            try log(row.int("id"), "payment_removed", "Payment of \(Money.display(p.int("amount"), currency: row.text("currency"))) removed")
+            try settle(row.int("id"))
+            return try detail(try invoiceRow(row.int("id")))
+        }
+    }
+
+    /// What a customer sees through their private link. The first visit is recorded; drafts and unknown tokens are not found.
+    public func publicInvoice(token: String) throws -> InvoiceDetail {
+        try write {
+            guard token.count >= 16, let row = try db.one(Ledger.invoiceSelect + " WHERE i.token = ?", [.text(token)]),
+                  row.text("status") != "draft"
+            else { throw RemitError.notFound("this invoice link is not valid") }
+            if row.optInt("viewed_at") == nil, row.text("status") == "open" {
+                try db.run("UPDATE invoices SET viewed_at = ? WHERE id = ?", [.int(now), .int(row.int("id"))])
+                try log(row.int("id"), "viewed", "Viewed by the customer")
+            }
+            return try detail(try invoiceRow(row.int("id")))
+        }
+    }
+}

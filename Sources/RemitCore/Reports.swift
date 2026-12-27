@@ -1,0 +1,192 @@
+import Foundation
+
+public struct Summary: Codable, Sendable {
+    public var currency: String
+    public var currencies: [String]
+    public var outstanding: Int64 = 0
+    public var overdue: Int64 = 0
+    public var openCount: Int64 = 0
+    public var overdueCount: Int64 = 0
+    public var draftCount: Int64 = 0
+    public var collected30: Int64 = 0
+    public var collectedPrev30: Int64 = 0
+    public var invoiced30: Int64 = 0
+    /// Days sales outstanding: what is owed, expressed as days of recent billing. Nil with no billing in 90 days.
+    public var dso: Int64?
+    public var averageDaysToPay: Int64?
+    public var bankToReview: Int64 = 0
+    public var activeSchedules: Int64 = 0
+    public var today: Day
+}
+
+public struct AgingRow: Codable, Equatable, Sendable {
+    public var customerId: Int64
+    public var customerName: String
+    public var current: Int64 = 0
+    public var d30: Int64 = 0
+    public var d60: Int64 = 0
+    public var d90: Int64 = 0
+    public var older: Int64 = 0
+    public var total: Int64 = 0
+}
+
+public struct Aging: Codable, Sendable {
+    public var currency: String
+    public var rows: [AgingRow]
+    public var totals: AgingRow
+}
+
+public struct CashMonth: Codable, Equatable, Sendable {
+    public var month: String
+    public var invoiced: Int64
+    public var collected: Int64
+}
+
+public struct ForecastWeek: Codable, Equatable, Sendable {
+    public var start: Day
+    public var expected: Int64
+    public var count: Int64
+    /// The part of `expected` that is already past the day it was expected.
+    public var late: Int64
+}
+
+public struct Forecast: Codable, Sendable {
+    public var currency: String
+    public var weeks: [ForecastWeek]
+    public var later: Int64
+    public var total: Int64
+}
+
+extension Ledger {
+    public func currencies() throws -> [String] {
+        try locked {
+            var all = try db.query("SELECT DISTINCT currency FROM invoices ORDER BY currency").map { $0.text("currency") }
+            let base = settings.currency
+            if !all.contains(base) { all.insert(base, at: 0) }
+            return all
+        }
+    }
+
+    public func summary(currency: String? = nil) throws -> Summary {
+        try locked {
+            let cur = currency ?? settings.currency
+            let today = self.today
+            var s = Summary(currency: cur, currencies: try currencies(), today: today)
+            var billed90: Int64 = 0
+            for r in try db.query("SELECT status, total, paid, due_day, issue_day FROM invoices WHERE currency = ?", [.text(cur)]) {
+                let status = r.text("status")
+                if status == "draft" { s.draftCount += 1; continue }
+                if status == "void" { continue }
+                let issued = r.day("issue_day")
+                if issued.n > today.n - 30 { s.invoiced30 += r.int("total") }
+                if issued.n > today.n - 90 { billed90 += r.int("total") }
+                guard status == "open" else { continue }
+                let balance = r.int("total") - r.int("paid")
+                s.outstanding += balance
+                s.openCount += 1
+                if r.day("due_day") < today { s.overdue += balance; s.overdueCount += 1 }
+            }
+            for r in try db.query("SELECT p.amount, p.day FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.currency = ? AND p.day > ?", [.text(cur), .of(today.n - 60)]) {
+                if r.day("day").n > today.n - 30 { s.collected30 += r.int("amount") } else { s.collectedPrev30 += r.int("amount") }
+            }
+            if billed90 > 0 { s.dso = try? Money.mulDiv(s.outstanding, 90, billed90) }
+            let paid = try db.one("SELECT COUNT(*) AS n, COALESCE(SUM(paid_day - issue_day), 0) AS days FROM invoices WHERE currency = ? AND status = 'paid' AND paid_day > ?", [.text(cur), .of(today.n - 180)])!
+            if paid.int("n") > 0 { s.averageDaysToPay = Ledger.roundedMean(paid.int("days"), paid.int("n")) }
+            s.activeSchedules = try db.scalar("SELECT COUNT(*) FROM schedules WHERE active = 1")
+            s.bankToReview = Int64(try bankLines(state: "review").count)
+            return s
+        }
+    }
+
+    /// What is owed, by customer, split by how late it is. An invoice sits in one column: the one for its due date.
+    public func aging(currency: String? = nil) throws -> Aging {
+        try locked {
+            let cur = currency ?? settings.currency
+            let today = self.today
+            var rows: [Int64: AgingRow] = [:]
+            var totals = AgingRow(customerId: 0, customerName: "Total")
+            for r in try db.query(Ledger.invoiceSelect + " WHERE i.status = 'open' AND i.currency = ?", [.text(cur)]) {
+                let balance = r.int("total") - r.int("paid")
+                let late = today.n - r.day("due_day").n
+                var row = rows[r.int("customer_id")] ?? AgingRow(customerId: r.int("customer_id"), customerName: r.text("customer_name"))
+                func put(_ path: WritableKeyPath<AgingRow, Int64>) { row[keyPath: path] += balance; totals[keyPath: path] += balance }
+                switch late {
+                case ...0: put(\.current)
+                case 1...30: put(\.d30)
+                case 31...60: put(\.d60)
+                case 61...90: put(\.d90)
+                default: put(\.older)
+                }
+                put(\.total)
+                rows[row.customerId] = row
+            }
+            return Aging(currency: cur, rows: rows.values.sorted { $0.total != $1.total ? $0.total > $1.total : $0.customerName < $1.customerName }, totals: totals)
+        }
+    }
+
+    /// Billed and collected for each of the last `months` calendar months, oldest first.
+    public func cash(currency: String? = nil, months: Int = 12) throws -> [CashMonth] {
+        try locked {
+            let cur = currency ?? settings.currency
+            let count = min(max(months, 1), 36)
+            let first = today.firstOfMonth.adding(months: -(count - 1), anchor: 1)
+            var out: [String: CashMonth] = [:]
+            var keys: [String] = []
+            for i in 0..<count {
+                let key = first.adding(months: i, anchor: 1).monthKey
+                keys.append(key)
+                out[key] = CashMonth(month: key, invoiced: 0, collected: 0)
+            }
+            for r in try db.query("SELECT issue_day, total FROM invoices WHERE currency = ? AND status IN ('open','paid') AND issue_day >= ?", [.text(cur), .of(first)]) {
+                out[r.day("issue_day").monthKey]?.invoiced += r.int("total")
+            }
+            for r in try db.query("SELECT p.day, p.amount FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.currency = ? AND p.day >= ?", [.text(cur), .of(first)]) {
+                out[r.day("day").monthKey]?.collected += r.int("amount")
+            }
+            return keys.map { out[$0]! }
+        }
+    }
+
+    /// When the money owed is likely to arrive.
+    ///
+    /// Each unpaid invoice is expected on its due date plus however late that customer usually pays. A customer
+    /// with no history gets the average across everyone. An invoice already past its expected date counts in
+    /// the first week and is flagged late, because a forecast that silently drops overdue money is wrong.
+    public func forecast(currency: String? = nil, weeks: Int = 8) throws -> Forecast {
+        try locked {
+            let cur = currency ?? settings.currency
+            let today = self.today
+            let count = min(max(weeks, 1), 26)
+            let summaries = try customers(includeArchived: true)
+            var lateness: [Int64: Int64] = [:]
+            var sum: Int64 = 0, n: Int64 = 0
+            for s in summaries { if let d = s.averageDaysLate { lateness[s.customer.id] = max(d, 0); sum += max(d, 0); n += 1 } }
+            let typical = n > 0 ? Ledger.roundedMean(sum, n) : 0
+            var out = (0..<count).map { ForecastWeek(start: today.adding(days: 7 * $0), expected: 0, count: 0, late: 0) }
+            var later: Int64 = 0, total: Int64 = 0
+            for r in try db.query("SELECT customer_id, total, paid, due_day FROM invoices WHERE status = 'open' AND currency = ?", [.text(cur)]) {
+                let balance = r.int("total") - r.int("paid")
+                let expected = r.day("due_day").adding(days: Int(lateness[r.int("customer_id")] ?? typical))
+                total += balance
+                let week = max(expected.n - today.n, 0) / 7
+                guard week < count else { later += balance; continue }
+                out[week].expected += balance
+                out[week].count += 1
+                if expected < today { out[week].late += balance }
+            }
+            return Forecast(currency: cur, weeks: out, later: later, total: total)
+        }
+    }
+
+    public func exportInvoicesCSV() throws -> String {
+        let all = try invoices()
+        var out = "number,customer,status,currency,issued,due,subtotal,discount,tax,total,paid,balance\n"
+        for i in all where i.status != "draft" {
+            let m = { (v: Int64) in Money.plain(v, currency: i.currency) }
+            out += [i.number ?? "", i.customerName, i.state, i.currency, i.issueDay.description, i.dueDay.description,
+                    m(i.subtotal), m(i.discountAmount), m(i.tax), m(i.total), m(i.paid), m(i.balance)]
+                .map(CSV.field).joined(separator: ",") + "\n"
+        }
+        return out
+    }
+}

@@ -1,0 +1,456 @@
+import Foundation
+
+public enum CSV {
+    /// Parses delimited text: quoted fields, doubled quotes, line breaks inside quotes, and LF, CRLF or CR endings.
+    /// The delimiter is whichever of comma, semicolon or tab the first line uses most.
+    public static func parse(_ input: String) -> [[String]] {
+        var text = Substring(input)
+        if text.hasPrefix("\u{FEFF}") { text = text.dropFirst() }
+        let firstLine = text.prefix { $0 != "\n" && $0 != "\r" && $0 != "\r\n" }
+        let delimiter: Character = [",", ";", "\t"].max { a, b in
+            firstLine.filter { $0 == a }.count < firstLine.filter { $0 == b }.count
+        } ?? ","
+        var rows: [[String]] = []
+        var row: [String] = []
+        var field = ""
+        var quoted = false
+        var wasQuoted = false
+        var i = text.startIndex
+        func endRow() {
+            row.append(field)
+            if !(row.count == 1 && row[0].isEmpty && !wasQuoted) { rows.append(row) }
+            row = []; field = ""; wasQuoted = false
+        }
+        while i < text.endIndex {
+            let ch = text[i]
+            if quoted {
+                if ch == "\"" {
+                    let next = text.index(after: i)
+                    if next < text.endIndex, text[next] == "\"" { field.append("\""); i = next } else { quoted = false }
+                } else { field.append(ch) }
+            } else if ch == "\"" && field.isEmpty {
+                quoted = true; wasQuoted = true
+            } else if ch == delimiter {
+                row.append(field); field = ""
+            } else if ch == "\n" || ch == "\r" || ch == "\r\n" {
+                endRow()
+            } else { field.append(ch) }
+            i = text.index(after: i)
+        }
+        if !field.isEmpty || !row.isEmpty { endRow() }
+        return rows
+    }
+
+    public static func field(_ s: String) -> String {
+        // A leading = + - @ would run as a formula when the export is opened in a spreadsheet.
+        var v = s
+        if let first = v.first, "=+-@\t\r".contains(first) { v = "'" + v }
+        return v.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" }) ? "\"" + v.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : v
+    }
+}
+
+public struct Allocation: Codable, Equatable, Sendable {
+    public var invoiceId: Int64
+    public var number: String
+    public var customerName: String
+    public var amount: Int64
+    public var balance: Int64
+}
+
+public struct AllocationInput: Codable, Sendable {
+    public var invoiceId: Int64
+    public var amount: Int64
+    public init(invoiceId: Int64, amount: Int64) { self.invoiceId = invoiceId; self.amount = amount }
+}
+
+public struct Suggestion: Codable, Equatable, Sendable {
+    public var allocations: [Allocation]
+    /// 0 to 100. 90 and above, with nothing left over and no rival, is applied without asking.
+    public var score: Int
+    public var reasons: [String]
+    public var auto: Bool
+    public var leftover: Int64
+}
+
+public struct BankLine: Codable, Sendable {
+    public var id: Int64
+    public var day: Day
+    public var amount: Int64
+    public var currency: String
+    public var description: String
+    /// unmatched, partial, matched or ignored.
+    public var state: String
+    public var allocated: Int64
+    public var remaining: Int64
+    public var payments: [Payment]
+    public var suggestion: Suggestion?
+}
+
+public struct ImportResult: Codable, Equatable, Sendable {
+    public var added = 0
+    public var duplicates = 0
+    public var skippedDebits = 0
+    public var autoMatched = 0
+    public var errors: [String] = []
+}
+
+public struct OpenInvoice: Equatable, Sendable {
+    public var id: Int64
+    public var number: String
+    public var customerId: Int64
+    public var customerName: String
+    public var balance: Int64
+    public var dueDay: Day
+    public init(id: Int64, number: String, customerId: Int64, customerName: String, balance: Int64, dueDay: Day) {
+        self.id = id; self.number = number; self.customerId = customerId; self.customerName = customerName
+        self.balance = balance; self.dueDay = dueDay
+    }
+}
+
+/// Works out which invoices a bank deposit pays, from nothing but its amount and its description.
+public enum Matcher {
+    static let noise: Set<String> = ["LTD", "LIMITED", "INC", "LLC", "LLP", "PLC", "GMBH", "CORP", "CO", "COMPANY", "THE", "AND",
+                                     "GROUP", "HOLDINGS", "PAYMENT", "TRANSFER", "FROM", "FOR", "REF", "INVOICE", "BACS", "ACH", "FPS", "WIRE"]
+
+    static func tokens(_ s: String) -> [String] {
+        s.uppercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    }
+
+    static func squash(_ s: String) -> String { String(s.uppercased().filter { $0.isLetter || $0.isNumber }) }
+
+    /// 2 when the description carries the invoice number itself, 1 when it carries just its digits, else 0.
+    static func referenceStrength(number: String, description: String) -> Int {
+        let target = squash(number)
+        let hay = Array(squash(description))
+        let needle = Array(target)
+        guard !needle.isEmpty else { return 0 }
+        if hay.count >= needle.count {
+            for start in 0...(hay.count - needle.count) where Array(hay[start..<start + needle.count]) == needle {
+                // INV-0042 must not match inside INV-00421, nor 0042 inside 10042.
+                let after = start + needle.count
+                if after < hay.count, hay[after].isNumber { continue }
+                if needle[0].isNumber, start > 0, hay[start - 1].isNumber { continue }
+                return 2
+            }
+        }
+        let digits = String(target.reversed().prefix { $0.isNumber }.reversed())
+        let letters = String(target.dropLast(digits.count))
+        guard let sequence = Int(digits) else { return 0 }
+        // Words are split on spaces only, so "PO-0042" stays one word and its PO prefix rules it out.
+        let words = description.uppercased().split(whereSeparator: { $0.isWhitespace || ",;:()[]".contains($0) }).map { squash(String($0)) }
+        for token in words {
+            let tokenDigits = String(token.reversed().prefix { $0.isNumber }.reversed())
+            let tokenLetters = String(token.dropLast(tokenDigits.count))
+            guard !tokenDigits.isEmpty, tokenDigits.count <= 12, Int(tokenDigits) == sequence else { continue }
+            if !tokenLetters.isEmpty { if tokenLetters == letters { return 2 } else { continue } }
+            if tokenDigits.count >= 3 { return 1 }
+        }
+        return 0
+    }
+
+    /// The share of the customer's distinctive name words that appear in the description.
+    static func nameScore(name: String, description: String) -> Double {
+        let words = tokens(name).filter { $0.count >= 3 && !noise.contains($0) }
+        guard !words.isEmpty else { return 0 }
+        let present = Set(tokens(description))
+        let squashed = squash(description)
+        let hits = words.filter { present.contains($0) || ($0.count >= 5 && squashed.contains($0)) }.count
+        return Double(hits) / Double(words.count)
+    }
+
+    public static func suggest(amount: Int64, description: String, open: [OpenInvoice]) -> Suggestion? {
+        guard amount > 0, !open.isEmpty else { return nil }
+        var candidates: [Suggestion] = []
+        func alloc(_ inv: OpenInvoice, _ amount: Int64) -> Allocation {
+            Allocation(invoiceId: inv.id, number: inv.number, customerName: inv.customerName, amount: amount, balance: inv.balance)
+        }
+        func add(_ allocations: [Allocation], _ score: Int, _ reasons: [String]) {
+            let used = allocations.reduce(Int64(0)) { $0 + $1.amount }
+            candidates.append(Suggestion(allocations: allocations, score: score, reasons: reasons, auto: false, leftover: amount - used))
+        }
+        let byDue = open.sorted { $0.dueDay != $1.dueDay ? $0.dueDay < $1.dueDay : $0.id < $1.id }
+        let strength = Dictionary(uniqueKeysWithValues: byDue.map { ($0.id, referenceStrength(number: $0.number, description: description)) })
+        let names = Dictionary(byDue.map { ($0.customerId, nameScore(name: $0.customerName, description: description)) }, uniquingKeysWith: { a, _ in a })
+
+        // 1. The description quotes invoice numbers.
+        let quoted = byDue.filter { strength[$0.id] == 2 }
+        if !quoted.isEmpty {
+            let owed = quoted.reduce(Int64(0)) { $0 + $1.balance }
+            let refs = quoted.map { "quotes \($0.number)" }
+            if amount == owed {
+                add(quoted.map { alloc($0, $0.balance) }, 99, refs + ["amount matches exactly"])
+            } else if amount < owed {
+                var left = amount
+                var parts: [Allocation] = []
+                for inv in quoted where left > 0 {
+                    let take = min(left, inv.balance)
+                    parts.append(alloc(inv, take))
+                    left -= take
+                }
+                add(parts, quoted.count == 1 ? 80 : 70, refs + ["amount is less than the balance: a part payment"])
+            } else {
+                add(quoted.map { alloc($0, $0.balance) }, 60, refs + ["amount is more than the balance"])
+            }
+        }
+
+        // 2. The amount equals one invoice's balance.
+        let exact = byDue.filter { $0.balance == amount }
+        for inv in exact {
+            if strength[inv.id] == 1 {
+                add([alloc(inv, amount)], 90, ["mentions \(inv.number.filter(\.isNumber))", "amount matches exactly"])
+            } else if (names[inv.customerId] ?? 0) >= 0.5 {
+                let rivals = exact.filter { (names[$0.customerId] ?? 0) >= 0.5 }.count
+                add([alloc(inv, amount)], rivals == 1 ? 92 : 75,
+                    ["payer name matches \(inv.customerName)", rivals == 1 ? "amount matches exactly" : "amount matches \(rivals) invoices; the oldest is suggested"])
+            } else {
+                add([alloc(inv, amount)], exact.count == 1 ? 70 : 45,
+                    [exact.count == 1 ? "the only unpaid invoice for this amount" : "one of \(exact.count) unpaid invoices for this amount"])
+            }
+        }
+
+        // 3. The payer is recognised and the amount covers several of their invoices.
+        let groups = Dictionary(grouping: byDue.filter { (names[$0.customerId] ?? 0) >= 0.5 }, by: \.customerId)
+        for (_, invoices) in groups.sorted(by: { $0.key < $1.key }) {
+            let name = invoices[0].customerName
+            let owed = invoices.reduce(Int64(0)) { $0 + $1.balance }
+            if invoices.count >= 2, owed == amount {
+                add(invoices.map { alloc($0, $0.balance) }, 93, ["payer name matches \(name)", "amount pays all \(invoices.count) of their unpaid invoices"])
+            } else if invoices.count >= 3, invoices.count <= 16, amount < owed {
+                let sets = subsets(of: invoices, summingTo: amount, limit: 3)
+                if let first = sets.first {
+                    add(first.map { alloc($0, $0.balance) }, sets.count == 1 ? 88 : 65,
+                        ["payer name matches \(name)", sets.count == 1 ? "amount pays exactly \(first.count) of their invoices" : "amount fits more than one set of their invoices"])
+                }
+            }
+            if !exact.contains(where: { $0.customerId == invoices[0].customerId }), quoted.isEmpty {
+                let oldest = invoices[0]
+                add([alloc(oldest, min(amount, oldest.balance))], 40, ["payer name matches \(name)", "amount matches no invoice; the oldest is suggested"])
+            }
+        }
+
+        guard var best = candidates.max(by: { $0.score < $1.score }) else { return nil }
+        let chosen = Set(best.allocations.map(\.invoiceId))
+        // A second good explanation that points at different invoices means a person should decide.
+        let rival = candidates.contains { $0.score >= 85 && Set($0.allocations.map(\.invoiceId)) != chosen }
+        best.auto = best.score >= 90 && best.leftover == 0 && !rival
+        return best
+    }
+
+    /// Sets of two or more invoices whose balances add up to `target`, oldest first. Stops after `limit` sets.
+    static func subsets(of invoices: [OpenInvoice], summingTo target: Int64, limit: Int) -> [[OpenInvoice]] {
+        var found: [[OpenInvoice]] = []
+        var picked: [OpenInvoice] = []
+        var suffix = [Int64](repeating: 0, count: invoices.count + 1)
+        for i in stride(from: invoices.count - 1, through: 0, by: -1) { suffix[i] = suffix[i + 1] + invoices[i].balance }
+        func walk(_ i: Int, _ left: Int64) {
+            if found.count >= limit { return }
+            if left == 0 { if picked.count >= 2 { found.append(picked) }; return }
+            if i == invoices.count || left < 0 || suffix[i] < left { return }
+            picked.append(invoices[i])
+            walk(i + 1, left - invoices[i].balance)
+            picked.removeLast()
+            walk(i + 1, left)
+        }
+        walk(0, target)
+        return found
+    }
+}
+
+extension Ledger {
+    private static func column(_ header: [String], _ names: [String]) -> Int? {
+        for name in names { if let i = header.firstIndex(of: name) { return i } }
+        for name in names { if let i = header.firstIndex(where: { $0.contains(name) }) { return i } }
+        return nil
+    }
+
+    static func parseDate(_ raw: String, order: String) -> Day? {
+        let s = raw.trimmingCharacters(in: .whitespaces).prefix(10)
+        if let d = Day(String(s)) { return d }
+        let parts = raw.trimmingCharacters(in: .whitespaces).split(whereSeparator: { $0 == "/" || $0 == "." || $0 == "-" || $0 == " " }).prefix(3).compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        var year = parts[2]
+        if year < 100 { year += 2000 }
+        let (d, m) = order == "mdy" ? (parts[1], parts[0]) : (parts[0], parts[1])
+        guard year >= 1970, year <= 2200, m >= 1, m <= 12, d >= 1, d <= Day.daysIn(year: year, month: m) else { return nil }
+        return Day(year: year, month: m, day: d)
+    }
+
+    /// Reads a bank statement export and keeps the money that came in.
+    ///
+    /// Importing the same file twice adds nothing the second time, while two identical deposits inside one file
+    /// are both kept. A row that cannot be read is reported with its row number and the rest still import.
+    /// `dateOrder` is "auto", "dmy" or "mdy"; auto refuses a file whose dates could be read either way.
+    @discardableResult
+    public func importStatement(name: String, csv: String, currency: String? = nil, dateOrder: String = "auto", autoMatch: Bool = true) throws -> ImportResult {
+        let rows = CSV.parse(csv)
+        guard rows.count >= 2 else { throw RemitError.invalid("the file needs a header row and at least one transaction") }
+        guard rows.count <= 20_001 else { throw RemitError.invalid("a statement can have at most 20,000 rows") }
+        let header = rows[0].map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        guard let dateCol = Ledger.column(header, ["date", "transaction date", "posted", "booking date", "value date"]) else {
+            throw RemitError.invalid("no date column found; the first row must name the columns (date, description, amount)")
+        }
+        let amountCol = Ledger.column(header, ["amount", "value"])
+        let creditCol = Ledger.column(header, ["credit", "paid in", "money in", "deposit"])
+        let debitCol = Ledger.column(header, ["debit", "paid out", "money out", "withdrawal"])
+        guard amountCol != nil || creditCol != nil else { throw RemitError.invalid("no amount column found (amount, or credit and debit)") }
+        let textCols = header.indices.filter { i in
+            ["description", "details", "narrative", "memo", "reference", "payee", "name", "counterparty"].contains { header[i].contains($0) }
+        }
+        guard !textCols.isEmpty else { throw RemitError.invalid("no description column found") }
+        let currencyCol = Ledger.column(header, ["currency"])
+        let fallback = (currency ?? settings.currency).uppercased()
+        guard Money.isCurrency(fallback) else { throw RemitError.invalid("currency must be a three-letter code like USD") }
+
+        var order = dateOrder
+        if order == "auto" {
+            var dayFirst = false, monthFirst = false, slashed = false
+            for row in rows.dropFirst() where dateCol < row.count {
+                let raw = row[dateCol].trimmingCharacters(in: .whitespaces)
+                if Day(String(raw.prefix(10))) != nil { continue }
+                let p = raw.split(whereSeparator: { $0 == "/" || $0 == "." || $0 == "-" || $0 == " " }).prefix(2).compactMap { Int($0) }
+                guard p.count == 2 else { continue }
+                slashed = true
+                if p[0] > 12 { dayFirst = true }
+                if p[1] > 12 { monthFirst = true }
+            }
+            if slashed && dayFirst == monthFirst {
+                throw RemitError.invalid("the dates could be day-first or month-first; choose which and import again")
+            }
+            order = monthFirst ? "mdy" : "dmy"
+        }
+        guard order == "dmy" || order == "mdy" else { throw RemitError.invalid("date order must be auto, dmy or mdy") }
+
+        return try write {
+            var result = ImportResult()
+            let importId = try db.run("INSERT INTO bank_imports(name, at, added, duplicates) VALUES(?,?,0,0)", [.text(String(name.prefix(200))), .int(now)])
+            var seen: [String: Int] = [:]
+            for (index, row) in rows.dropFirst().enumerated() {
+                let n = index + 2
+                func cell(_ i: Int?) -> String { i.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil } ?? "" }
+                func problem(_ m: String) { if result.errors.count < 20 { result.errors.append("row \(n): \(m)") } }
+                guard let day = Ledger.parseDate(cell(dateCol), order: order) else { problem("“\(cell(dateCol))” is not a date"); continue }
+                let cur = currencyCol.map { cell($0).uppercased() }.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
+                guard Money.isCurrency(cur) else { problem("“\(cur)” is not a currency"); continue }
+                var amount: Int64
+                do {
+                    if let creditCol, !cell(creditCol).isEmpty {
+                        amount = try Money.parse(cell(creditCol), currency: cur)
+                    } else if let amountCol, !cell(amountCol).isEmpty {
+                        amount = try Money.parse(cell(amountCol), currency: cur)
+                    } else if let debitCol, !cell(debitCol).isEmpty {
+                        amount = -abs(try Money.parse(cell(debitCol), currency: cur))
+                    } else { problem("no amount"); continue }
+                } catch let e { problem("\(e)"); continue }
+                guard amount > 0 else { result.skippedDebits += 1; continue }
+                let description = textCols.map { cell($0) }.filter { !$0.isEmpty }.joined(separator: " ")
+                let key = "\(day.n)|\(amount)|\(cur)|\(description.lowercased())"
+                seen[key, default: 0] += 1
+                try db.run("INSERT OR IGNORE INTO bank_lines(import_id, day, amount, currency, description, fingerprint) VALUES(?,?,?,?,?,?)",
+                           [.int(importId), .of(day), .int(amount), .text(cur), .text(String(description.prefix(500))), .text("\(key)|\(seen[key]!)")])
+                if db.changes > 0 { result.added += 1 } else { result.duplicates += 1 }
+            }
+            if result.added == 0 && result.duplicates == 0 && result.skippedDebits == 0 {
+                throw RemitError.invalid("no row could be read. " + result.errors.prefix(3).joined(separator: "; "))
+            }
+            try db.run("UPDATE bank_imports SET added = ?, duplicates = ? WHERE id = ?", [.of(result.added), .of(result.duplicates), .int(importId)])
+            if autoMatch { result.autoMatched = try self.autoMatch() }
+            return result
+        }
+    }
+
+    func openInvoices(currency: String) throws -> [OpenInvoice] {
+        try db.query(Ledger.invoiceSelect + " WHERE i.status = 'open' AND i.currency = ?", [.text(currency)]).map {
+            OpenInvoice(id: $0.int("id"), number: $0.text("number"), customerId: $0.int("customer_id"),
+                        customerName: $0.text("customer_name"), balance: $0.int("total") - $0.int("paid"), dueDay: $0.day("due_day"))
+        }
+    }
+
+    private func bankLine(from r: Row, open: inout [String: [OpenInvoice]]) throws -> BankLine {
+        let payments = try payments(where: "p.bank_line_id = ?", [.int(r.int("id"))])
+        let allocated = payments.reduce(Int64(0)) { $0 + $1.amount }
+        let remaining = r.int("amount") - allocated
+        let ignored = r.bool("ignored")
+        let state = ignored ? "ignored" : remaining == 0 ? "matched" : allocated > 0 ? "partial" : "unmatched"
+        var suggestion: Suggestion?
+        if !ignored, remaining > 0 {
+            let currency = r.text("currency")
+            if open[currency] == nil { open[currency] = try openInvoices(currency: currency) }
+            suggestion = Matcher.suggest(amount: remaining, description: r.text("description"), open: open[currency]!)
+        }
+        return BankLine(id: r.int("id"), day: r.day("day"), amount: r.int("amount"), currency: r.text("currency"),
+                        description: r.text("description"), state: state, allocated: allocated, remaining: remaining,
+                        payments: payments, suggestion: suggestion)
+    }
+
+    public func bankLines(state: String? = nil) throws -> [BankLine] {
+        try locked {
+            var open: [String: [OpenInvoice]] = [:]
+            var lines: [BankLine] = []
+            for row in try db.query("SELECT * FROM bank_lines ORDER BY day DESC, id DESC LIMIT 2000") {
+                lines.append(try bankLine(from: row, open: &open))
+            }
+            guard let state, !state.isEmpty, state != "all" else { return lines }
+            return lines.filter { state == "review" ? ($0.state == "unmatched" || $0.state == "partial") : $0.state == state }
+        }
+    }
+
+    public func bankLine(_ id: Int64) throws -> BankLine {
+        try locked {
+            guard let row = try db.one("SELECT * FROM bank_lines WHERE id = ?", [.int(id)]) else {
+                throw RemitError.notFound("no bank line with id \(id)")
+            }
+            var open: [String: [OpenInvoice]] = [:]
+            return try bankLine(from: row, open: &open)
+        }
+    }
+
+    /// Records a deposit against one or more invoices. All of the allocations succeed or none do.
+    @discardableResult
+    public func applyBankLine(_ id: Int64, _ allocations: [AllocationInput]) throws -> BankLine {
+        try write {
+            let line = try bankLine(id)
+            guard line.state != "ignored" else { throw RemitError.conflict("this line is ignored; restore it first") }
+            guard !allocations.isEmpty else { throw RemitError.invalid("choose at least one invoice") }
+            guard Set(allocations.map(\.invoiceId)).count == allocations.count else { throw RemitError.invalid("an invoice is listed twice") }
+            let sum = allocations.reduce(Int64(0)) { $0 + max($1.amount, 0) }
+            guard sum <= line.remaining else {
+                throw RemitError.invalid("\(Money.display(sum, currency: line.currency)) is more than the \(Money.display(line.remaining, currency: line.currency)) left on this deposit")
+            }
+            for a in allocations {
+                let row = try invoiceRow(a.invoiceId)
+                guard row.text("currency") == line.currency else {
+                    throw RemitError.invalid("\(label(row)) is in \(row.text("currency")) but the deposit is in \(line.currency)")
+                }
+                try recordPayment(a.invoiceId, PaymentInput(amount: a.amount, day: min(line.day, today), method: "bank transfer",
+                                                           reference: String(line.description.prefix(200))), bankLineId: id)
+            }
+            return try bankLine(id)
+        }
+    }
+
+    @discardableResult
+    public func setBankLineIgnored(_ id: Int64, _ ignored: Bool) throws -> BankLine {
+        try write {
+            let line = try bankLine(id)
+            if ignored, line.allocated > 0 { throw RemitError.conflict("this deposit has payments recorded against it; remove them first") }
+            try db.run("UPDATE bank_lines SET ignored = ? WHERE id = ?", [.of(ignored), .int(id)])
+            return try bankLine(id)
+        }
+    }
+
+    /// Applies every suggestion that is certain enough. Balances change as each one lands, so the next
+    /// deposit is judged against what is still owed, not against a stale list.
+    @discardableResult
+    public func autoMatch() throws -> Int {
+        try write {
+            var matched = 0
+            for row in try db.query("SELECT id FROM bank_lines WHERE ignored = 0 ORDER BY day, id") {
+                let line = try bankLine(row.int("id"))
+                guard line.remaining > 0, let s = line.suggestion, s.auto else { continue }
+                try applyBankLine(line.id, s.allocations.map { AllocationInput(invoiceId: $0.invoiceId, amount: $0.amount) })
+                matched += 1
+            }
+            return matched
+        }
+    }
+}

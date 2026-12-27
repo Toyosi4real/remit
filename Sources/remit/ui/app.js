@@ -1,0 +1,906 @@
+'use strict';
+/* Remit console. Plain DOM, no framework: every value from the server goes in as a text node, never as markup. */
+
+const state = { meta: null, key: localStorage.getItem('remit-key') || '', currency: null, customers: null };
+const ZERO = new Set(['BIF','CLP','DJF','GNF','ISK','JPY','KMF','KRW','PYG','RWF','UGX','VND','VUV','XAF','XOF','XPF']);
+const THREE = new Set(['BHD','IQD','JOD','KWD','LYD','OMR','TND']);
+const exponent = c => ZERO.has(c) ? 0 : THREE.has(c) ? 3 : 2;
+
+// ---------- DOM helpers ----------
+function h(tag, attrs, ...kids) {
+  const svg = ['svg','path','rect','line','text','g','circle'].includes(tag);
+  const el = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.setAttribute('class', v);
+    else if (k === 'value' && !svg) el.value = v;
+    else if (k === 'checked' || k === 'disabled' || k === 'selected') el[k] = !!v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const ICONS = {
+  home: 'M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z',
+  doc: 'M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z M14 3v5h5 M9 13h6 M9 17h6',
+  users: 'M16 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1 M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M21 19v-1a4 4 0 0 0-3-3.9 M15.5 3.2a3.5 3.5 0 0 1 0 6.6',
+  repeat: 'M17 2l4 4-4 4 M3 11V9a3 3 0 0 1 3-3h15 M7 22l-4-4 4-4 M21 13v2a3 3 0 0 1-3 3H3',
+  bank: 'M3 10l9-6 9 6 M5 10v8 M9.5 10v8 M14.5 10v8 M19 10v8 M3 21h18',
+  bell: 'M6 9a6 6 0 1 1 12 0c0 6 2.5 7 2.5 7h-17S6 15 6 9z M10 20a2 2 0 0 0 4 0',
+  chart: 'M4 20V10 M10 20V4 M16 20v-7 M22 20H2',
+  gear: 'M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
+  plus: 'M12 5v14 M5 12h14', x: 'M6 6l12 12 M18 6L6 18', back: 'M15 6l-6 6 6 6', menu: 'M4 7h16 M4 12h16 M4 17h16',
+  sun: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.300l1.4-1.4',
+  trash: 'M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13', send: 'M21 3L10 14 M21 3l-7 18-4-7-7-4z', link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  down: 'M12 4v12 M6 11l6 6 6-6 M4 21h16', edit: 'M4 20h4L19 9l-4-4L4 16z',
+};
+/** Replaces an element's children; like h(), it accepts nested arrays and skips empty values. */
+function fill(el, ...kids) {
+  el.replaceChildren(...kids.flat(Infinity).filter(k => k != null && k !== false).map(k => k.nodeType ? k : document.createTextNode(String(k))));
+}
+const icon = name => h('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, h('path', { d: ICONS[name] }));
+
+// ---------- formatting ----------
+function money(minor, cur) {
+  const exp = exponent(cur);
+  try {
+    return new Intl.NumberFormat('en', { style: 'currency', currency: cur, minimumFractionDigits: exp, maximumFractionDigits: exp }).format(minor / 10 ** exp);
+  } catch { return cur + ' ' + plain(minor, cur); }
+}
+function compact(minor, cur) {
+  const v = minor / 10 ** exponent(cur);
+  if (Math.abs(v) < 10000) return money(minor, cur).replace(/\.00$/, '');
+  return new Intl.NumberFormat('en', { style: 'currency', currency: cur, notation: 'compact', maximumFractionDigits: 1 }).format(v);
+}
+function plain(minor, cur) {
+  const exp = exponent(cur);
+  let s = String(Math.abs(minor)).padStart(exp + 1, '0');
+  if (exp) s = s.slice(0, -exp) + '.' + s.slice(-exp);
+  return (minor < 0 ? '-' : '') + s;
+}
+/** "1,234.5" -> 123450. Works on the digits as text, so no amount is ever rounded by floating point. */
+function parseDecimal(text, places) {
+  const s = String(text).trim().replace(/[,\s]/g, '');
+  if (!/^\d*(\.\d*)?$/.test(s) || !/\d/.test(s)) return null;
+  let [whole, frac = ''] = s.split('.');
+  frac = frac.replace(/0+$/, '');
+  if (frac.length > places || whole.length > 13) return null;
+  return Number((whole || '0') + frac.padEnd(places, '0'));
+}
+const parseMoney = (text, cur) => parseDecimal(text, exponent(cur));
+const qty = milli => String(milli / 1000);
+const pct = bp => (bp / 100) + '%';
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function day(s, withYear = true) {
+  if (!s) return '';
+  const [y, m, d] = s.split('-').map(Number);
+  return `${d} ${MONTHS[m - 1]}${withYear ? ' ' + y : ''}`;
+}
+const dayNumber = s => { const [y, m, d] = s.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 86400000); };
+const addDays = (s, n) => new Date((dayNumber(s) + n) * 86400000).toISOString().slice(0, 10);
+function relative(s) {
+  const n = dayNumber(s) - dayNumber(state.meta.today);
+  if (n === 0) return 'today';
+  if (n === 1) return 'tomorrow';
+  if (n === -1) return 'yesterday';
+  return n > 0 ? `in ${n} days` : `${-n} days ago`;
+}
+function stamp(epoch) {
+  const d = new Date(epoch * 1000);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const STATES = { draft: ['Draft', ''], sent: ['Sent', 'info'], viewed: ['Viewed', 'info'], partial: ['Part paid', 'warn'], overdue: ['Overdue', 'bad'], paid: ['Paid', 'good'], void: ['Void', ''] };
+const pill = st => h('span', { class: 'pill ' + (STATES[st] || ['', ''])[1] }, (STATES[st] || [st])[0]);
+
+// ---------- API ----------
+class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
+async function api(method, path, body) {
+  const headers = {};
+  if (state.key) headers.Authorization = 'Bearer ' + state.key;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  let res;
+  try { res = await fetch('/api' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }); }
+  catch { throw new ApiError('Cannot reach the server. Is remit still running?', 0); }
+  if (res.status === 401) { showGate(); throw new ApiError('An access key is required', 401); }
+  const type = res.headers.get('content-type') || '';
+  const data = type.includes('json') ? await res.json() : await res.text();
+  if (!res.ok) throw new ApiError((data && data.error) || 'The request failed', res.status);
+  return data;
+}
+const get = path => api('GET', path);
+const withCurrency = path => state.currency ? path + (path.includes('?') ? '&' : '?') + 'currency=' + state.currency : path;
+
+function toast(message, bad) {
+  const el = h('div', { class: 'toast' + (bad ? ' bad' : '') }, message);
+  document.getElementById('toasts').append(el);
+  setTimeout(() => el.remove(), bad ? 6000 : 3200);
+}
+async function act(fn, done) {
+  try { const r = await fn(); if (done) toast(done); return r; }
+  catch (e) { if (e.status !== 401) toast(e.message, true); return undefined; }
+}
+
+// ---------- dialogs ----------
+function dialog({ title, body, submit = 'Save', danger = false, wide = false, onSubmit, hint }) {
+  const error = h('span', { class: 'error-text', role: 'alert' });
+  const ok = h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), type: 'submit' }, submit);
+  const dlg = h('dialog', { class: wide ? 'wide' : '' },
+    h('form', { method: 'dialog', novalidate: true, onsubmit: async e => {
+      e.preventDefault();
+      error.textContent = '';
+      ok.disabled = true;
+      try { if (await onSubmit(dlg) !== false) dlg.close(); }
+      catch (err) { error.textContent = err.message; }
+      ok.disabled = false;
+    } },
+      h('header', {}, h('div', {}, h('h2', {}, title), hint ? h('p', { class: 'muted small' }, hint) : null),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => dlg.close() }, icon('x'))),
+      h('div', { class: 'dbody stack' }, body),
+      h('footer', {}, error, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), onSubmit ? ok : null)));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  return dlg;
+}
+const confirmDialog = (title, text, submit, onSubmit) => dialog({ title, body: h('p', {}, text), submit, danger: true, onSubmit });
+const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label, hint ? h('span', { class: 'hint' }, ' · ' + hint) : null), input);
+
+// ---------- shell ----------
+const NAV = [
+  ['', 'Overview', 'home'], ['invoices', 'Invoices', 'doc'], ['customers', 'Customers', 'users'], ['recurring', 'Recurring', 'repeat'],
+  null, ['bank', 'Bank', 'bank'], ['reminders', 'Reminders', 'bell'], ['reports', 'Reports', 'chart'], null, ['settings', 'Settings', 'gear'],
+];
+function shell(section, content) {
+  const side = h('aside', { class: 'side' },
+    h('a', { class: 'brand', href: '#/' }, h('span', { class: 'mark' }, 'R'), h('span', {}, h('b', {}, 'Remit'), h('small', {}, state.meta.business || ''))),
+    h('nav', { class: 'nav', 'aria-label': 'Sections' }, NAV.map(n => n === null ? h('div', { class: 'sep' }) :
+      h('a', { href: '#/' + n[0], 'aria-current': n[0] === section ? 'page' : null }, icon(n[2]), n[1],
+        n[0] === 'bank' && state.bankCount ? h('span', { class: 'count', title: 'Deposits to review' }, state.bankCount) : null))),
+    h('div', { class: 'foot' }, h('span', {}, 'v' + state.meta.version),
+      h('button', { class: 'icon-btn', 'aria-label': 'Switch between light and dark', title: 'Light or dark', onclick: () => {
+        const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        localStorage.setItem('remit-theme', next);
+      } }, icon('sun'))));
+  const scrim = h('div', { class: 'scrim', hidden: true, onclick: () => { side.classList.remove('open'); scrim.hidden = true; } });
+  const top = h('div', { class: 'topbar' },
+    h('button', { class: 'icon-btn', 'aria-label': 'Open menu', onclick: () => { side.classList.add('open'); scrim.hidden = false; } }, icon('menu')), h('b', {}, 'Remit'));
+  const app = document.getElementById('app');
+  fill(app, h('div', { class: 'shell' }, side, h('div', {}, top, scrim, h('main', { class: 'main', id: 'main', tabindex: '-1' }, content))));
+}
+function head(title, sub, actions, crumb) {
+  return h('div', { class: 'head' },
+    h('div', {}, crumb ? h('a', { class: 'crumb', href: crumb[0] }, icon('back'), crumb[1]) : null, h('h1', {}, title), sub ? h('p', { class: 'sub' }, sub) : null),
+    h('div', { class: 'actions' }, actions || []));
+}
+function currencyPicker(currencies) {
+  if (!currencies || currencies.length < 2) return null;
+  return h('select', { 'aria-label': 'Currency', style: 'width:auto', onchange: e => { state.currency = e.target.value; route(); } },
+    currencies.map(c => h('option', { value: c, selected: c === state.currency }, c)));
+}
+function showGate() {
+  const input = h('input', { type: 'password', placeholder: 'Access key', autocomplete: 'current-password', 'aria-label': 'Access key' });
+  const error = h('p', { class: 'error-text', role: 'alert' });
+  document.getElementById('app').replaceChildren(h('div', { class: 'gate' }, h('form', { class: 'card stack', onsubmit: async e => {
+    e.preventDefault();
+    state.key = input.value;
+    try {
+      const res = await fetch('/api/settings', { headers: { Authorization: 'Bearer ' + state.key } });
+      if (!res.ok) { error.textContent = 'That key was not accepted.'; return; }
+      localStorage.setItem('remit-key', state.key);
+      start();
+    } catch { error.textContent = 'Cannot reach the server.'; }
+  } }, h('div', { class: 'brand', style: 'padding:0' }, h('span', { class: 'mark' }, 'R'), h('b', {}, 'Remit')),
+    h('p', { class: 'muted' }, 'This console is locked. Enter the access key the server was started with.'), input, error,
+    h('button', { class: 'btn primary', type: 'submit' }, 'Unlock'))));
+  input.focus();
+}
+
+// ---------- charts ----------
+function tooltip(host) {
+  const tip = h('div', { class: 'tip' });
+  host.append(tip);
+  return {
+    show(x, y, title, rows) {
+      fill(tip, h('b', {}, title), rows.map(r => h('span', {}, h('i', {}, r[0]), r[1])));
+      const w = host.clientWidth;
+      tip.style.left = Math.min(Math.max(x, 80), w - 80) + 'px';
+      tip.style.top = (y - 8) + 'px';
+      tip.classList.add('show');
+    },
+    hide() { tip.classList.remove('show'); },
+  };
+}
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const p = 10 ** Math.floor(Math.log10(v));
+  // Every step here divides into four clean gridlines (20K, 40K, 60K, 80K), which 25 or 50 would not.
+  for (const m of [1, 2, 4, 6, 8, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+/** Grouped or single bars. groups: [{label, title, values:[n...]}], series: [{name, color}] */
+function barChart(groups, series, cur, opts = {}) {
+  const W = 720, H = opts.height || 240, L = 52, R = 8, T = 10, B = 26;
+  const max = niceMax(Math.max(1, ...groups.flatMap(g => g.values)));
+  const host = h('div', { class: 'chart' });
+  const svg = h('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': opts.label || 'Chart' });
+  const y = v => T + (H - T - B) * (1 - v / max);
+  // One style for the whole axis: all compact (£5K, £10K) or all plain, never a mix.
+  const major = 10 ** exponent(cur);
+  const short = new Intl.NumberFormat('en', { style: 'currency', currency: cur, notation: 'compact', maximumFractionDigits: 1 });
+  const axis = v => max / major >= 10000 ? short.format(v / major) : money(v, cur).replace(/\.0+$/, '');
+  for (let i = 0; i <= 4; i++) {
+    const v = max * i / 4;
+    svg.append(h('line', { class: 'gridline', x1: L, x2: W - R, y1: y(v), y2: y(v) }),
+      h('g', { class: 'axis' }, h('text', { x: L - 8, y: y(v) + 4, 'text-anchor': 'end' }, axis(Math.round(v)))));
+  }
+  const slot = (W - L - R) / groups.length;
+  const n = series.length;
+  const bw = Math.min(22, (slot - 14 - (n - 1) * 2) / n);
+  const tip = tooltip(host);
+  groups.forEach((g, i) => {
+    const x0 = L + slot * i + (slot - (bw * n + (n - 1) * 2)) / 2;
+    g.values.forEach((v, k) => {
+      const top = y(v), hgt = Math.max(H - B - top, v > 0 ? 2 : 0), r = Math.min(4, hgt);
+      const x = x0 + k * (bw + 2);
+      svg.append(h('path', { fill: series[k].color, d: `M${x} ${H - B}V${top + r}a${r} ${r} 0 0 1 ${r}-${r}h${bw - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}V${H - B}z` }));
+    });
+    if (groups.length <= 14 || i % 2 === 0) svg.append(h('g', { class: 'axis' }, h('text', { x: L + slot * i + slot / 2, y: H - 8, 'text-anchor': 'middle' }, g.label)));
+    const hit = h('rect', { class: 'hit', x: L + slot * i, y: T, width: slot, height: H - T - B, tabindex: '0', 'aria-label': `${g.title}: ` + series.map((s, k) => `${s.name} ${money(g.values[k], cur)}`).join(', ') });
+    const show = () => { hit.classList.add('on'); tip.show((L + slot * i + slot / 2) / W * host.clientWidth, Math.min(...g.values.map(y)) / H * host.clientHeight, g.title, series.map((s, k) => [s.name, money(g.values[k], cur)]).concat(g.extra || [])); };
+    const hide = () => { hit.classList.remove('on'); tip.hide(); };
+    hit.addEventListener('mouseenter', show); hit.addEventListener('mouseleave', hide);
+    hit.addEventListener('focus', show); hit.addEventListener('blur', hide);
+    svg.append(hit);
+  });
+  host.prepend(svg);
+  return host;
+}
+const AGES = [['current', 'Not yet due', '--age-0'], ['d30', '1 to 30 days late', '--age-1'], ['d60', '31 to 60 days', '--age-2'], ['d90', '61 to 90 days', '--age-3'], ['older', 'Over 90 days', '--age-4']];
+function agingBlock(totals, cur) {
+  if (!totals.total) return h('div', { class: 'empty' }, h('b', {}, 'Nothing is owed'), 'Every issued invoice has been paid.');
+  return h('div', {},
+    h('div', { class: 'agebar', role: 'img', 'aria-label': 'Share of money owed by how late it is' },
+      AGES.filter(a => totals[a[0]] > 0).map(a => h('i', { style: `flex:${totals[a[0]]};background:var(${a[2]})`, title: `${a[1]}: ${money(totals[a[0]], cur)}` }))),
+    h('div', { class: 'agelist' }, AGES.map(a => h('div', {}, h('i', { style: `background:var(${a[2]})` }), h('span', {}, a[1]), h('b', {}, money(totals[a[0]], cur))))));
+}
+/** Drops leading months with no activity, keeping at least six, so a young business does not get a mostly empty chart. */
+function trimMonths(months) {
+  let first = months.findIndex(m => m.invoiced || m.collected);
+  if (first < 0) first = months.length;
+  return months.slice(Math.min(first, Math.max(months.length - 6, 0)));
+}
+const monthLabel = key => MONTHS[Number(key.slice(5)) - 1];
+
+// ---------- overview ----------
+const EVENT_TONE = { paid: 'good', payment: 'good', issued: 'info', emailed: 'info', viewed: 'info', reminder: 'warn', voided: 'bad', email_failed: 'bad', reminder_failed: 'bad', payment_removed: 'bad', reopened: 'warn' };
+async function overview() {
+  const o = await get(withCurrency('/overview'));
+  const s = o.summary, cur = s.currency;
+  state.currency = cur; state.bankCount = s.bankToReview;
+  const delta = s.collectedPrev30 > 0 ? Math.round((s.collected30 - s.collectedPrev30) / s.collectedPrev30 * 100) : null;
+  const hour = new Date().getHours();
+  shell('', [
+    head(hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening', `${o.business} · ${day(s.today)}`,
+      [currencyPicker(s.currencies), h('a', { class: 'btn primary', href: '#/invoices/new' }, icon('plus'), 'New invoice')]),
+    state.meta.demo ? h('div', { class: 'banner demo' }, 'Sample data. Email is simulated: messages are recorded in Reminders and nothing leaves this machine.') : null,
+    s.bankToReview ? h('div', { class: 'banner' }, `${plural(s.bankToReview, 'bank deposit')} could not be matched with confidence.`, h('a', { class: 'btn sm', href: '#/bank' }, 'Review')) : null,
+    h('div', { class: 'grid kpis' },
+      h('div', { class: 'card kpi' }, h('div', { class: 'label' }, 'Outstanding'), h('div', { class: 'value' }, money(s.outstanding, cur)), h('div', { class: 'foot' }, plural(s.openCount, 'unpaid invoice') + (s.draftCount ? ` · ${plural(s.draftCount, 'draft')}` : ''))),
+      h('div', { class: 'card kpi' + (s.overdue ? ' bad' : '') }, h('div', { class: 'label' }, 'Overdue'), h('div', { class: 'value' }, money(s.overdue, cur)), h('div', { class: 'foot' }, s.overdueCount ? plural(s.overdueCount, 'invoice') + ' past due' : 'Nothing is late')),
+      h('div', { class: 'card kpi' }, h('div', { class: 'label' }, 'Collected, last 30 days'), h('div', { class: 'value' }, money(s.collected30, cur)),
+        h('div', { class: 'foot' }, delta == null ? 'No earlier period to compare' : [h('span', { class: 'delta ' + (delta >= 0 ? 'up' : 'down') }, (delta >= 0 ? '+' : '−') + Math.abs(delta) + '%'), ' on the 30 days before'])),
+      h('div', { class: 'card kpi' }, h('div', { class: 'label', title: 'Days sales outstanding: what is owed, as days of recent billing' }, 'Days sales outstanding'),
+        h('div', { class: 'value' }, s.dso == null ? '–' : [String(s.dso), h('small', {}, ' days')]), h('div', { class: 'foot' }, s.averageDaysToPay == null ? 'No paid invoices yet' : `Customers take ${s.averageDaysToPay} days to pay on average`))),
+    h('div', { class: 'grid two' },
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Billed and collected'),
+        h('div', { class: 'legend' }, h('span', {}, h('i', { style: 'background:var(--series-b)' }), 'Billed'), h('span', {}, h('i', { style: 'background:var(--series-a)' }), 'Collected'))),
+        h('div', { class: 'body' }, barChart(trimMonths(o.cash).map(m => ({ label: monthLabel(m.month), title: `${MONTHS[Number(m.month.slice(5)) - 1]} ${m.month.slice(0, 4)}`, values: [m.invoiced, m.collected] })),
+          [{ name: 'Billed', color: 'var(--series-b)' }, { name: 'Collected', color: 'var(--series-a)' }], cur, { label: 'Billed and collected by month' }))),
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Who owes what, by age'), h('a', { class: 'note', href: '#/reports' }, 'Full report')), h('div', { class: 'body' }, agingBlock(o.aging, cur)))),
+    h('div', { class: 'grid two even' },
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Needs attention'), h('a', { class: 'note', href: '#/invoices?state=overdue' }, 'All overdue')),
+        o.attention.length ? h('div', { class: 'list', style: 'margin-top:12px' }, o.attention.map(i => h('a', { href: '#/invoices/' + i.id }, h('span', { class: 'dot bad' }),
+          h('span', { class: 'grow' }, h('b', {}, i.customerName), h('span', {}, `${i.number} · ${plural(i.daysOverdue, 'day')} overdue`)), h('b', { class: 'num' }, money(i.balance, i.currency)))))
+          : h('div', { class: 'empty' }, h('b', {}, 'Nothing overdue'), 'Reminders go out on their own when an invoice runs late.')),
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Expected cash, next 8 weeks'), h('span', { class: 'note' }, money(o.forecast.total, cur) + ' owed')),
+        h('div', { class: 'body' }, o.forecast.total ? barChart(o.forecast.weeks.map(w => ({ label: day(w.start, false), title: 'Week of ' + day(w.start), values: [w.expected], extra: [['Invoices', String(w.count)]].concat(w.late ? [['Already late', money(w.late, cur)]] : []) })),
+          [{ name: 'Expected', color: 'var(--series-a)' }], cur, { height: 200, label: 'Expected cash by week' }) : h('div', { class: 'empty' }, 'No money is owed, so there is nothing to forecast.')))),
+    h('div', { class: 'card', style: 'margin-top:16px' }, h('div', { class: 'card-head' }, h('h2', {}, 'Recent activity')),
+      o.activity.length ? h('div', { class: 'list', style: 'margin-top:12px' }, o.activity.map(e => h('a', { href: '#/invoices/' + e.invoiceId }, h('span', { class: 'dot ' + (EVENT_TONE[e.kind] || '') }),
+        h('span', { class: 'grow' }, h('b', {}, e.detail), h('span', {}, `${e.invoiceNumber || 'Draft'} · ${e.customerName}`)), h('span', { class: 'muted small hide-sm' }, stamp(e.at)))))
+        : h('div', { class: 'empty' }, 'Nothing has happened yet.')),
+  ]);
+}
+
+// ---------- invoices ----------
+async function invoiceList(params) {
+  const all = await get('/invoices');
+  let tab = params.get('state') || 'all';
+  let q = '';
+  const tabs = [['all', 'All'], ['draft', 'Drafts'], ['unpaid', 'Unpaid'], ['overdue', 'Overdue'], ['paid', 'Paid']];
+  const matches = (i, t) => t === 'all' || (t === 'unpaid' ? i.status === 'open' : i.state === t);
+  const body = h('div', { class: 'card table-wrap' });
+  const tabBar = h('div', { class: 'tabs', role: 'tablist' });
+  function draw() {
+    fill(tabBar, tabs.map(([k, label]) => h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; history.replaceState(null, '', k === 'all' ? '#/invoices' : '#/invoices?state=' + k); draw(); } }, label, h('span', {}, all.filter(i => matches(i, k)).length))));
+    const rows = all.filter(i => matches(i, tab) && (!q || (i.number || 'draft').toLowerCase().includes(q) || i.customerName.toLowerCase().includes(q)));
+    fill(body, rows.length ? h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Customer'), h('th', { class: 'hide-sm' }, 'Issued'), h('th', {}, 'Due'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Total'), h('th', { class: 'num hide-sm' }, 'Balance'))),
+      h('tbody', {}, rows.map(i => h('tr', { class: 'link', tabindex: '0', onclick: () => location.hash = '#/invoices/' + i.id, onkeydown: e => { if (e.key === 'Enter') location.hash = '#/invoices/' + i.id; } },
+        h('td', { class: 'strong' }, i.number || 'Draft'), h('td', {}, i.customerName), h('td', { class: 'muted hide-sm' }, day(i.issueDay)),
+        h('td', {}, day(i.dueDay), i.status === 'open' ? h('div', { class: 'small ' + (i.state === 'overdue' ? 'error-text' : 'muted') }, relative(i.dueDay)) : null),
+        h('td', {}, pill(i.state)), h('td', { class: 'num strong' }, money(i.total, i.currency)), h('td', { class: 'num hide-sm' }, i.status === 'open' ? money(i.balance, i.currency) : '–')))))
+      : h('div', { class: 'empty' }, h('b', {}, all.length ? 'No invoices match' : 'No invoices yet'), all.length ? 'Try another filter or search.' : 'Create your first invoice to start getting paid.',
+        all.length ? null : h('div', {}, h('a', { class: 'btn primary', href: '#/invoices/new' }, 'New invoice'))));
+  }
+  shell('invoices', [
+    head('Invoices', `${plural(all.length, 'invoice')}`, [
+      h('button', { class: 'btn', onclick: exportCsv }, icon('down'), 'Export CSV'),
+      h('a', { class: 'btn primary', href: '#/invoices/new' }, icon('plus'), 'New invoice')]),
+    h('div', { class: 'toolbar' }, tabBar, h('input', { type: 'search', placeholder: 'Search number or customer', 'aria-label': 'Search invoices', oninput: e => { q = e.target.value.trim().toLowerCase(); draw(); } })),
+    body]);
+  draw();
+}
+async function exportCsv() {
+  const text = await act(() => get('/export/invoices.csv'));
+  if (text == null) return;
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })), download: 'invoices.csv' });
+  document.body.append(a); a.click(); a.remove();
+}
+function sheet(d, settings) {
+  const i = d.invoice, cur = i.currency;
+  const tone = { paid: 'good', overdue: 'bad', partial: 'warn', draft: '', void: '' }[i.state] ?? 'info';
+  const label = { paid: 'Paid', void: 'Void', draft: 'Draft', partial: 'Partly paid', overdue: `Overdue by ${plural(i.daysOverdue, 'day')}` }[i.state] || 'Due ' + day(i.dueDay);
+  const lines = text => String(text || '').split('\n').flatMap((l, k) => k ? [h('br'), l] : [l]);
+  return h('div', { class: 'sheet' },
+    h('header', {}, h('div', {}, h('div', { class: 'biz' }, settings.businessName), h('div', { class: 'addr' }, lines(settings.businessAddress)), h('div', { class: 'addr' }, settings.businessEmail)),
+      h('div', { class: 'meta' }, h('div', { class: 'doc' }, 'Invoice'), h('div', { class: 'no' }, i.number || 'Draft'), h('span', { class: 'pill ' + tone }, label))),
+    h('section', { class: 'parties' }, h('div', {}, h('h2', {}, 'Billed to'), h('div', { class: 'who' }, d.customer.name), h('div', { class: 'addr' }, lines(d.customer.address))),
+      h('div', { class: 'dates' }, h('div', {}, h('span', {}, 'Issued'), h('b', {}, day(i.issueDay))), h('div', {}, h('span', {}, 'Due'), h('b', {}, day(i.dueDay))))),
+    h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Description'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Unit price'), h('th', { class: 'num' }, 'Tax'), h('th', { class: 'num' }, 'Amount'))),
+      h('tbody', {}, d.lines.map(l => h('tr', {}, h('td', {}, l.description), h('td', { class: 'num' }, qty(l.qtyMilli)), h('td', { class: 'num' }, money(l.unitMinor, cur)), h('td', { class: 'num' }, l.taxBp ? pct(l.taxBp) : '–'), h('td', { class: 'num' }, money(l.amount, cur)))))),
+    h('section', { class: 'sums' },
+      h('div', {}, h('span', {}, 'Subtotal'), h('span', {}, money(i.subtotal, cur))),
+      i.discountAmount ? h('div', {}, h('span', {}, i.discount.kind === 'percent' ? `Discount (${pct(i.discount.value)})` : 'Discount'), h('span', {}, '−' + money(i.discountAmount, cur))) : null,
+      d.taxGroups.map(g => h('div', {}, h('span', {}, `Tax ${pct(g.taxBp)} on ${money(g.base, cur)}`), h('span', {}, money(g.tax, cur)))),
+      h('div', { class: 'total' }, h('span', {}, 'Total'), h('span', {}, money(i.total, cur))),
+      i.paid ? h('div', {}, h('span', {}, 'Paid'), h('span', {}, '−' + money(i.paid, cur))) : null,
+      i.status === 'open' ? h('div', { class: 'due' }, h('span', {}, 'Amount due'), h('span', {}, money(i.balance, cur))) : null),
+    i.notes ? h('section', { class: 'notes' }, h('h2', {}, 'Notes'), h('p', {}, lines(i.notes))) : null);
+}
+async function invoiceDetail(id) {
+  const [d, settings] = await Promise.all([get('/invoices/' + id), get('/settings')]);
+  const i = d.invoice, cur = i.currency;
+  const reload = () => invoiceDetail(id);
+  const post = (path, body, done) => act(() => api('POST', `/invoices/${id}/${path}`, body), done).then(r => { if (r) reload(); });
+  const buttons = [];
+  if (i.status === 'draft') {
+    buttons.push(h('button', { class: 'btn primary', disabled: !d.customer.email, title: d.customer.email ? '' : 'This customer has no email address', onclick: () => post('send', { deliver: true }, 'Invoice issued and emailed') }, icon('send'), 'Issue and email'),
+      h('div', { class: 'split' }, h('button', { class: 'btn', onclick: () => post('send', { deliver: false }, 'Invoice issued') }, 'Issue only'), h('a', { class: 'btn', href: `#/invoices/${id}/edit` }, icon('edit'), 'Edit')),
+      h('button', { class: 'btn ghost danger', onclick: () => confirmDialog('Delete this draft?', 'The draft is removed for good. It has no number, so nothing is missing from your sequence.', 'Delete draft', async () => { await api('DELETE', '/invoices/' + id); toast('Draft deleted'); location.hash = '#/invoices'; }) }, 'Delete draft'));
+  }
+  if (i.status === 'open') {
+    buttons.push(h('button', { class: 'btn primary', onclick: () => paymentDialog(d, reload) }, icon('plus'), 'Record payment'),
+      h('div', { class: 'split' },
+        h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(d.link); toast('Customer link copied'); } catch { dialog({ title: 'Customer link', body: h('input', { type: 'text', readonly: true, value: d.link, onfocus: e => e.target.select() }) }); } } }, icon('link'), 'Copy link'),
+        h('button', { class: 'btn', onclick: () => post('duplicate', undefined).then(() => {}) }, 'Duplicate')),
+      h('button', { class: 'btn ghost danger', disabled: i.paid > 0, title: i.paid > 0 ? 'Remove the payments first' : '', onclick: () => confirmDialog(`Void ${i.number}?`, 'A void invoice stays on record with its number but is no longer owed. This cannot be undone.', 'Void invoice', async () => { await api('POST', `/invoices/${id}/void`); toast('Invoice voided'); reload(); }) }, 'Void invoice'));
+  }
+  if (i.status === 'paid' || i.status === 'void') {
+    buttons.push(h('button', { class: 'btn', onclick: async () => { const r = await act(() => api('POST', `/invoices/${id}/duplicate`), 'Draft copy created'); if (r) location.hash = '#/invoices/' + r.invoice.id; } }, 'Duplicate as a new draft'));
+  }
+  const dueLine = i.status === 'open' ? `Due ${day(i.dueDay)} · ${relative(i.dueDay)}` : i.status === 'paid' ? `Paid ${day(i.paidDay)}` : i.status === 'draft' ? 'Not issued yet' : 'No longer owed';
+  shell('invoices', [
+    head(i.number || 'Draft invoice', h('span', {}, h('a', { href: '#/customers/' + i.customerId, style: 'text-decoration:underline' }, i.customerName)), [pill(i.state)], ['#/invoices', 'Invoices']),
+    h('div', { class: 'detail' }, sheet(d, settings),
+      h('div', { class: 'aside' },
+        h('div', { class: 'card due-card' }, h('div', { class: 'muted small strong' }, i.status === 'open' ? 'Amount due' : i.status === 'paid' ? 'Paid in full' : 'Total'),
+          h('div', { class: 'amount' }, money(i.status === 'open' ? i.balance : i.total, cur)), h('div', { class: i.state === 'overdue' ? 'error-text' : 'muted' }, dueLine),
+          d.nextReminder ? h('div', { class: 'muted small', style: 'margin-top:8px' }, `Next reminder ${relative(d.nextReminder.day)} (${day(d.nextReminder.day, false)})`) : null,
+          h('div', { class: 'btns' }, buttons)),
+        d.payments.length ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Payments')),
+          h('div', { class: 'list', style: 'margin-top:12px' }, d.payments.map(p => h('div', {}, h('span', { class: 'grow' }, h('b', {}, money(p.amount, cur)), h('span', {}, `${day(p.day)} · ${p.method}${p.bankLineId ? ' · from the bank' : ''}`)),
+            h('button', { class: 'icon-btn', 'aria-label': 'Remove this payment', title: 'Remove this payment', onclick: () => confirmDialog('Remove this payment?', `${money(p.amount, cur)} will be owed again on ${i.number}.` + (p.bankLineId ? ' The bank deposit goes back to the review list.' : ''), 'Remove payment', async () => { await api('DELETE', '/payments/' + p.id); toast('Payment removed'); reload(); }) }, icon('trash')))))) : null,
+        h('div', { class: 'card' }, h('div', { class: 'card-head', style: 'padding-bottom:12px' }, h('h2', {}, 'History')),
+          h('div', { class: 'timeline' }, d.events.map(e => h('div', { class: EVENT_TONE[e.kind] || '' }, e.detail, h('time', {}, stamp(e.at)))))))),
+  ]);
+}
+function paymentDialog(d, done) {
+  const i = d.invoice, cur = i.currency;
+  const amount = h('input', { type: 'text', inputmode: 'decimal', value: plain(i.balance, cur), required: true });
+  const date = h('input', { type: 'date', value: state.meta.today, max: addDays(state.meta.today, 1) });
+  const method = h('select', {}, ['bank transfer', 'card', 'cash', 'cheque', 'other'].map(m => h('option', {}, m)));
+  const reference = h('input', { type: 'text', placeholder: 'Optional', maxlength: '200' });
+  dialog({ title: 'Record a payment', hint: `${i.number} · ${money(i.balance, cur)} owed`, submit: 'Record payment',
+    body: [h('div', { class: 'row' }, field(`Amount (${cur})`, amount), field('Date received', date)), h('div', { class: 'row' }, field('Method', method), field('Reference', reference))],
+    onSubmit: async () => {
+      const minor = parseMoney(amount.value, cur);
+      if (minor == null) throw new Error('Enter the amount as a number, like 1250.00');
+      await api('POST', `/invoices/${i.id}/payments`, { amount: minor, day: date.value || undefined, method: method.value, reference: reference.value });
+      toast('Payment recorded'); done();
+    } });
+  amount.select();
+}
+
+// A line-item editor shared by invoices and recurring schedules.
+function lineEditor(initial, cur, defaultTaxBp, onChange) {
+  const tbody = h('tbody');
+  const rows = [];
+  function addRow(line) {
+    const row = {
+      description: h('input', { type: 'text', placeholder: 'What was delivered', value: line ? line.description : '', 'aria-label': 'Description', maxlength: '500' }),
+      qty: h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: line ? qty(line.qtyMilli) : '1', 'aria-label': 'Quantity' }),
+      unit: h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: line ? plain(line.unitMinor, cur) : '', placeholder: '0.00', 'aria-label': 'Unit price' }),
+      tax: h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: String((line ? line.taxBp : defaultTaxBp) / 100), 'aria-label': 'Tax percent' }),
+      amount: h('td', { class: 'num amt' }, '–'),
+    };
+    row.tr = h('tr', {}, h('td', {}, row.description), h('td', { style: 'width:90px' }, row.qty), h('td', { style: 'width:130px' }, row.unit), h('td', { style: 'width:84px' }, row.tax), row.amount,
+      h('td', { style: 'width:36px' }, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Remove line', onclick: () => { rows.splice(rows.indexOf(row), 1); row.tr.remove(); if (!rows.length) addRow(); onChange(); } }, icon('x'))));
+    for (const k of ['description', 'qty', 'unit', 'tax']) row[k].addEventListener('input', onChange);
+    rows.push(row); tbody.append(row.tr);
+    return row;
+  }
+  (initial && initial.length ? initial : [null]).forEach(addRow);
+  const el = h('div', {}, h('table', { class: 'lines' },
+    h('thead', {}, h('tr', {}, h('th', {}, 'Description'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, `Unit price (${cur})`), h('th', { class: 'num' }, 'Tax %'), h('th', { class: 'num' }, 'Amount'), h('th'))), tbody),
+    h('button', { class: 'btn sm', type: 'button', style: 'margin-top:10px', onclick: () => { addRow().description.focus(); onChange(); } }, icon('plus'), 'Add line'));
+  return {
+    el,
+    /** Returns the lines, or throws with the first problem. Blank trailing rows are ignored. */
+    read() {
+      const out = [];
+      rows.forEach((r, n) => {
+        const blank = !r.description.value.trim() && !r.unit.value.trim();
+        if (blank && rows.length > 1) return;
+        const q = parseDecimal(r.qty.value, 3), u = parseMoney(r.unit.value, cur), t = parseDecimal(r.tax.value || '0', 2);
+        if (!r.description.value.trim()) throw new Error(`Line ${n + 1} needs a description`);
+        if (q == null || q <= 0) throw new Error(`Line ${n + 1}: quantity must be a number above 0 (up to 3 decimals)`);
+        if (u == null) throw new Error(`Line ${n + 1}: enter the unit price as a number`);
+        if (t == null || t > 10000) throw new Error(`Line ${n + 1}: tax must be a percentage from 0 to 100`);
+        out.push({ description: r.description.value.trim(), qtyMilli: q, unitMinor: u, taxBp: t });
+      });
+      return out;
+    },
+    setAmounts(amounts) {
+      let k = 0;
+      rows.forEach(r => { const blank = !r.description.value.trim() && !r.unit.value.trim(); r.amount.textContent = (blank && rows.length > 1) || amounts[k] == null ? '–' : money(amounts[k++], cur); });
+    },
+  };
+}
+function discountInputs(discount, cur, onChange) {
+  const kind = h('select', { 'aria-label': 'Discount type', onchange: () => { value.disabled = kind.value === 'none'; onChange(); } },
+    [['none', 'No discount'], ['percent', 'Percent off'], ['fixed', `Amount off (${cur})`]].map(([v, l]) => h('option', { value: v, selected: discount && discount.kind === v }, l)));
+  const value = h('input', { type: 'text', class: 'num', inputmode: 'decimal', 'aria-label': 'Discount value', disabled: !discount || discount.kind === 'none',
+    value: !discount || discount.kind === 'none' ? '' : discount.kind === 'percent' ? String(discount.value / 100) : plain(discount.value, cur), oninput: onChange });
+  return { kind, value, read() {
+    if (kind.value === 'none') return { kind: 'none', value: 0 };
+    const v = kind.value === 'percent' ? parseDecimal(value.value, 2) : parseMoney(value.value, cur);
+    if (v == null) throw new Error(kind.value === 'percent' ? 'Enter the discount as a percentage, like 10' : 'Enter the discount as an amount');
+    return { kind: kind.value, value: v };
+  } };
+}
+async function loadCustomers() { return (await get('/customers')).map(c => c.customer); }
+
+async function invoiceEditor(id, params) {
+  const [customers, settings, existing] = await Promise.all([loadCustomers(), get('/settings'), id ? get('/invoices/' + id) : null]);
+  if (existing && existing.invoice.status !== 'draft') { location.hash = '#/invoices/' + id; return; }
+  if (!customers.length) {
+    shell('invoices', [head('New invoice', null, null, ['#/invoices', 'Invoices']), h('div', { class: 'card empty' }, h('b', {}, 'Add a customer first'), 'An invoice needs someone to bill.', h('div', {}, h('button', { class: 'btn primary', onclick: () => customerDialog(null, () => route()) }, 'New customer')))]);
+    return;
+  }
+  const preset = Number(params.get('customer')) || (existing ? existing.invoice.customerId : customers[0].id);
+  let customer = customers.find(c => c.id === preset) || customers[0];
+  const error = h('p', { class: 'error-text', role: 'alert' });
+  const totals = h('div', { class: 'totals' });
+  const issue = h('input', { type: 'date', value: existing ? existing.invoice.issueDay : state.meta.today });
+  const due = h('input', { type: 'date', value: existing ? existing.invoice.dueDay : addDays(state.meta.today, customer.termsDays) });
+  let dueTouched = !!existing;
+  due.addEventListener('input', () => { dueTouched = true; });
+  issue.addEventListener('input', () => { if (!dueTouched && issue.value) due.value = addDays(issue.value, customer.termsDays); });
+  const notes = h('textarea', { rows: '3', placeholder: 'Shown on the invoice. Optional.', maxlength: '2000' }, existing ? existing.invoice.notes : '');
+  const linesHost = h('div');
+  let editor, discount, timer, seq = 0;
+  function collect() { return { customerId: customer.id, issueDay: issue.value || undefined, dueDay: due.value || undefined, lines: editor.read(), discount: discount.read(), notes: notes.value }; }
+  function preview() {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const mine = ++seq;
+      let input;
+      // A half-typed line is not a mistake yet: problems with the form are reported when it is saved.
+      try { input = collect(); error.textContent = ''; } catch { return; }
+      try {
+        const t = await api('POST', '/preview', { lines: input.lines, discount: input.discount });
+        if (mine !== seq) return;
+        const cur = customer.currency;
+        editor.setAmounts(t.lineAmounts);
+        fill(totals, h('div', {}, h('span', {}, 'Subtotal'), h('span', {}, money(t.subtotal, cur))),
+          t.discount ? h('div', {}, h('span', {}, 'Discount'), h('span', {}, '−' + money(t.discount, cur))) : null,
+          t.taxGroups.map(g => h('div', {}, h('span', {}, `Tax ${pct(g.taxBp)}`), h('span', {}, money(g.tax, cur)))),
+          h('div', { class: 'grand' }, h('span', {}, 'Total'), h('span', {}, money(t.total, cur))));
+      } catch (e) { if (mine === seq) error.textContent = e.message; }
+    }, 180);
+  }
+  const discountHost = h('div', { class: 'row', style: 'grid-template-columns:minmax(0,1fr) 120px' });
+  function mount(lines, disc) {
+    editor = lineEditor(lines, customer.currency, settings.defaultTaxBp, preview);
+    discount = discountInputs(disc, customer.currency, preview);
+    fill(linesHost, editor.el);
+    fill(discountHost, discount.kind, discount.value);
+    preview();
+  }
+  const pick = h('select', { onchange: () => {
+    let kept = null; try { kept = editor.read(); } catch {}
+    customer = customers.find(c => c.id === Number(pick.value));
+    if (!dueTouched) due.value = addDays(issue.value || state.meta.today, customer.termsDays);
+    mount(kept, null);
+  } }, customers.map(c => h('option', { value: c.id, selected: c.id === customer.id }, `${c.name} (${c.currency})`)));
+  async function save(thenSend) {
+    let input;
+    try { input = collect(); } catch (e) { error.textContent = e.message; return; }
+    const saved = await act(() => id ? api('PUT', '/invoices/' + id, input) : api('POST', '/invoices', input));
+    if (!saved) return;
+    const newId = saved.invoice.id;
+    if (thenSend) {
+      const sent = await act(() => api('POST', `/invoices/${newId}/send`, { deliver: !!customer.email }), customer.email ? 'Invoice issued and emailed' : 'Invoice issued');
+      if (!sent) { location.hash = '#/invoices/' + newId; return; }
+    } else toast('Draft saved');
+    location.hash = '#/invoices/' + newId;
+  }
+  shell('invoices', [
+    head(id ? 'Edit draft' : 'New invoice', 'A draft has no number until it is issued.', null, id ? ['#/invoices/' + id, 'Back to the draft'] : ['#/invoices', 'Invoices']),
+    h('div', { class: 'card' }, h('div', { class: 'body stack' },
+      h('div', { class: 'row' }, field('Customer', pick), field('Issue date', issue), field('Due date', due)),
+      linesHost,
+      h('div', { class: 'grid two even', style: 'margin:0;align-items:start' }, h('div', { class: 'stack' }, field('Discount', discountHost), field('Notes', notes)), totals),
+      error,
+      h('div', { style: 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap' }, h('a', { class: 'btn ghost', href: id ? '#/invoices/' + id : '#/invoices' }, 'Cancel'),
+        h('button', { class: 'btn', onclick: () => save(false) }, 'Save draft'), h('button', { class: 'btn primary', onclick: () => save(true) }, icon('send'), 'Save and issue')))),
+  ]);
+  fill(totals, h('div', { class: 'grand' }, h('span', {}, 'Total'), h('span', {}, money(0, customer.currency))));
+  mount(existing ? existing.lines : null, existing ? existing.invoice.discount : null);
+}
+
+// ---------- customers ----------
+function customerDialog(c, done) {
+  const name = h('input', { type: 'text', value: c ? c.name : '', required: true, maxlength: '200' });
+  const email = h('input', { type: 'email', value: c ? c.email : '', placeholder: 'accounts@example.com' });
+  const currency = h('input', { type: 'text', value: c ? c.currency : (state.currency || 'USD'), maxlength: '3', style: 'text-transform:uppercase' });
+  const terms = h('input', { type: 'number', min: '0', max: '365', value: c ? c.termsDays : 14 });
+  const address = h('textarea', { rows: '3' }, c ? c.address : '');
+  const notes = h('textarea', { rows: '2', placeholder: 'Private. Never shown to the customer.' }, c ? c.notes : '');
+  dialog({ title: c ? 'Edit customer' : 'New customer', submit: c ? 'Save changes' : 'Add customer',
+    body: [field('Name', name), field('Email', email, 'invoices and reminders go here'), h('div', { class: 'row' }, field('Currency', currency), field('Payment terms', terms, 'days')), field('Billing address', address), field('Notes', notes)],
+    onSubmit: async () => {
+      const input = { name: name.value, email: email.value, currency: currency.value.toUpperCase(), termsDays: Number(terms.value), address: address.value, notes: notes.value };
+      const saved = c ? await api('PUT', '/customers/' + c.id, input) : await api('POST', '/customers', input);
+      toast(c ? 'Customer saved' : 'Customer added'); done(saved);
+    } });
+  name.focus();
+}
+function lateChip(n) {
+  if (n == null) return h('span', { class: 'muted' }, 'No history');
+  if (n <= 0) return h('span', { class: 'pill good plain' }, n === 0 ? 'On time' : `${-n}d early`);
+  return h('span', { class: 'pill plain ' + (n > 14 ? 'bad' : 'warn') }, `${n}d late`);
+}
+async function customerList() {
+  const all = await get('/customers?archived=1');
+  let showArchived = false;
+  const body = h('div', { class: 'card table-wrap' });
+  function draw() {
+    const rows = all.filter(c => showArchived || !c.customer.archived);
+    fill(body, rows.length ? h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Customer'), h('th', { class: 'hide-sm' }, 'Email'), h('th', {}, 'Usually pays'), h('th', { class: 'num hide-sm' }, 'Invoices'), h('th', { class: 'num' }, 'Outstanding'), h('th', { class: 'num hide-sm' }, 'Overdue'))),
+      h('tbody', {}, rows.map(c => h('tr', { class: 'link', tabindex: '0', onclick: () => location.hash = '#/customers/' + c.customer.id, onkeydown: e => { if (e.key === 'Enter') location.hash = '#/customers/' + c.customer.id; } },
+        h('td', { class: 'strong' }, c.customer.name, c.customer.archived ? h('span', { class: 'pill plain', style: 'margin-left:8px' }, 'Archived') : null),
+        h('td', { class: 'muted hide-sm' }, c.customer.email || 'No email'), h('td', {}, lateChip(c.averageDaysLate)), h('td', { class: 'num hide-sm' }, c.invoiceCount),
+        h('td', { class: 'num strong' }, money(c.outstanding, c.customer.currency)), h('td', { class: 'num hide-sm ' + (c.overdue ? 'error-text' : 'muted') }, c.overdue ? money(c.overdue, c.customer.currency) : '–')))))
+      : h('div', { class: 'empty' }, h('b', {}, 'No customers yet'), 'Add the people and companies you bill.'));
+  }
+  shell('customers', [
+    head('Customers', plural(all.filter(c => !c.customer.archived).length, 'customer'), [h('button', { class: 'btn primary', onclick: () => customerDialog(null, c => location.hash = '#/customers/' + c.id) }, icon('plus'), 'New customer')]),
+    all.some(c => c.customer.archived) ? h('div', { class: 'toolbar' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: e => { showArchived = e.target.checked; draw(); } }), 'Show archived')) : null,
+    body]);
+  draw();
+}
+async function customerDetail(id) {
+  const p = await get('/customers/' + id);
+  const c = p.summary.customer, cur = c.currency;
+  const reload = () => customerDetail(id);
+  shell('customers', [
+    head(c.name, c.email || 'No email address: invoices and reminders cannot be emailed', [
+      c.archived ? h('button', { class: 'btn', onclick: async () => { if (await act(() => api('POST', `/customers/${id}/restore`), 'Customer restored')) reload(); } }, 'Restore')
+        : h('button', { class: 'btn danger', onclick: () => confirmDialog(`Remove ${c.name}?`, 'A customer with no invoices is deleted. One with history is archived instead, so the records stay intact.', 'Remove', async () => { const r = await api('DELETE', '/customers/' + id); toast(r.result === 'deleted' ? 'Customer deleted' : 'Customer archived'); location.hash = '#/customers'; }) }, 'Remove'),
+      h('button', { class: 'btn', onclick: () => customerDialog(c, reload) }, icon('edit'), 'Edit'),
+      c.archived ? null : h('a', { class: 'btn primary', href: '#/invoices/new?customer=' + id }, icon('plus'), 'New invoice')], ['#/customers', 'Customers']),
+    h('div', { class: 'grid kpis' },
+      h('div', { class: 'card kpi' }, h('div', { class: 'label' }, 'Outstanding'), h('div', { class: 'value' }, money(p.summary.outstanding, cur)), h('div', { class: 'foot' }, plural(p.summary.openCount, 'unpaid invoice'))),
+      h('div', { class: 'card kpi' + (p.summary.overdue ? ' bad' : '') }, h('div', { class: 'label' }, 'Overdue'), h('div', { class: 'value' }, money(p.summary.overdue, cur)), h('div', { class: 'foot' }, p.summary.overdue ? 'Past its due date' : 'Nothing is late')),
+      h('div', { class: 'card kpi' }, h('div', { class: 'label' }, 'Paid to date'), h('div', { class: 'value' }, money(p.summary.paid, cur)), h('div', { class: 'foot' }, plural(p.summary.invoiceCount, 'invoice') + ' issued')),
+      h('div', { class: 'card kpi' }, h('div', { class: 'label' }, 'Usually pays'), h('div', { class: 'value' }, p.summary.averageDaysLate == null ? '–' : p.summary.averageDaysLate <= 0 ? 'On time' : [String(p.summary.averageDaysLate), h('small', {}, ' days late')]), h('div', { class: 'foot' }, `Terms: ${c.termsDays} days`))),
+    h('div', { class: 'detail' },
+      h('div', { class: 'card table-wrap' }, p.invoices.length ? h('table', { class: 'table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Due'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Total'))),
+        h('tbody', {}, p.invoices.map(i => h('tr', { class: 'link', tabindex: '0', onclick: () => location.hash = '#/invoices/' + i.id, onkeydown: e => { if (e.key === 'Enter') location.hash = '#/invoices/' + i.id; } },
+          h('td', { class: 'strong' }, i.number || 'Draft'), h('td', {}, day(i.dueDay)), h('td', {}, pill(i.state)), h('td', { class: 'num strong' }, money(i.total, cur))))))
+        : h('div', { class: 'empty' }, h('b', {}, 'No invoices yet'), 'Nothing has been billed to this customer.')),
+      h('div', { class: 'aside' }, h('div', { class: 'card' }, h('div', { class: 'body' }, h('dl', { class: 'kv' },
+        h('dt', {}, 'Currency'), h('dd', {}, cur), h('dt', {}, 'Terms'), h('dd', {}, `${c.termsDays} days`),
+        h('dt', {}, 'Address'), h('dd', {}, c.address || '–'), h('dt', {}, 'Notes'), h('dd', {}, c.notes || '–'),
+        h('dt', {}, 'Recurring'), h('dd', {}, p.schedules.length ? p.schedules.map(s => s.name).join(', ') : 'None')))))),
+  ]);
+}
+
+// ---------- recurring ----------
+const INTERVALS = { weekly: 'Every week', monthly: 'Every month', quarterly: 'Every quarter', yearly: 'Every year' };
+async function recurring() {
+  const [list, customers, settings] = await Promise.all([get('/schedules'), loadCustomers(), get('/settings')]);
+  const reload = () => recurring();
+  function edit(s) {
+    if (!customers.length) { toast('Add a customer first', true); return; }
+    let customer = customers.find(c => c.id === (s ? s.customerId : customers[0].id)) || customers[0];
+    const name = h('input', { type: 'text', value: s ? s.name : 'Monthly retainer', maxlength: '120' });
+    const interval = h('select', {}, Object.entries(INTERVALS).map(([k, l]) => h('option', { value: k, selected: s ? s.interval === k : k === 'monthly' }, l)));
+    const next = h('input', { type: 'date', value: s ? s.nextDay : addDays(state.meta.today, 1) });
+    const end = h('input', { type: 'date', value: s && s.endDay ? s.endDay : '' });
+    const terms = h('input', { type: 'number', min: '0', max: '365', value: s ? s.termsDays : customer.termsDays });
+    const auto = h('input', { type: 'checkbox', checked: s ? s.autoSend : true });
+    const active = h('input', { type: 'checkbox', checked: s ? s.active : true });
+    const host = h('div');
+    let editor;
+    const mount = lines => { editor = lineEditor(lines, customer.currency, settings.defaultTaxBp, () => {}); fill(host, editor.el); };
+    const pick = h('select', { onchange: () => { let kept = null; try { kept = editor.read(); } catch {} customer = customers.find(c => c.id === Number(pick.value)); mount(kept); } },
+      customers.map(c => h('option', { value: c.id, selected: c.id === customer.id }, `${c.name} (${c.currency})`)));
+    dialog({ title: s ? 'Edit schedule' : 'New recurring invoice', wide: true, submit: s ? 'Save changes' : 'Create schedule',
+      hint: 'On each date a new invoice is created from these lines. A schedule on the 31st uses the last day of shorter months.',
+      body: [h('div', { class: 'row' }, field('Customer', pick), field('Name', name)), h('div', { class: 'row' }, field('Repeats', interval), field('Next invoice', next), field('Ends', end, 'optional'), field('Terms', terms, 'days')), host,
+        h('div', { style: 'display:flex;gap:20px;flex-wrap:wrap' }, h('label', { class: 'check' }, auto, 'Issue and email automatically'), h('label', { class: 'check' }, active, 'Active'))],
+      onSubmit: async () => {
+        const input = { customerId: customer.id, name: name.value, interval: interval.value, nextDay: next.value, endDay: end.value || undefined, termsDays: Number(terms.value), autoSend: auto.checked, active: active.checked, lines: editor.read(), discount: s ? s.discount : undefined, notes: s ? s.notes : '' };
+        if (!input.nextDay) throw new Error('Choose the date of the next invoice');
+        if (s) await api('PUT', '/schedules/' + s.id, input); else await api('POST', '/schedules', input);
+        toast(s ? 'Schedule saved' : 'Schedule created'); reload();
+      } });
+    mount(s ? s.lines : null);
+  }
+  shell('recurring', [
+    head('Recurring invoices', 'Retainers and subscriptions that bill themselves.', [h('button', { class: 'btn primary', onclick: () => edit(null) }, icon('plus'), 'New schedule')]),
+    h('div', { class: 'card table-wrap' }, list.length ? h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Schedule'), h('th', {}, 'Repeats'), h('th', {}, 'Next invoice'), h('th', { class: 'hide-sm' }, 'Sending'), h('th', { class: 'num hide-sm' }, 'Created'), h('th', { class: 'num' }, 'Amount'), h('th'))),
+      h('tbody', {}, list.map(s => h('tr', {},
+        h('td', {}, h('div', { class: 'strong' }, s.name), h('a', { class: 'muted small', href: '#/customers/' + s.customerId }, s.customerName)),
+        h('td', {}, INTERVALS[s.interval]),
+        h('td', {}, s.active ? [day(s.nextDay), h('div', { class: 'muted small' }, relative(s.nextDay))] : h('span', { class: 'pill plain' }, 'Paused')),
+        h('td', { class: 'hide-sm' }, s.autoSend ? 'Issued and emailed' : 'Left as a draft'), h('td', { class: 'num hide-sm' }, s.generated),
+        h('td', { class: 'num strong' }, money(s.amount, s.currency)),
+        h('td', { class: 'num' }, h('button', { class: 'icon-btn', 'aria-label': `Edit ${s.name}`, onclick: () => edit(s) }, icon('edit')),
+          h('button', { class: 'icon-btn', 'aria-label': `Delete ${s.name}`, onclick: () => confirmDialog(`Delete “${s.name}”?`, 'No more invoices will be created from it. Invoices it already created are kept.', 'Delete schedule', async () => { await api('DELETE', '/schedules/' + s.id); toast('Schedule deleted'); reload(); }) }, icon('trash')))))))
+      : h('div', { class: 'empty' }, h('b', {}, 'No recurring invoices'), 'Set one up for a retainer and it will bill itself on schedule.')),
+  ]);
+}
+
+// ---------- bank ----------
+async function bank() {
+  const lines = await get('/bank');
+  state.bankCount = lines.filter(l => l.state === 'unmatched' || l.state === 'partial').length;
+  let tab = 'review';
+  const reload = () => bank();
+  const order = h('select', { 'aria-label': 'Date format' }, [['auto', 'Dates: detect'], ['dmy', 'Dates: day first'], ['mdy', 'Dates: month first']].map(([v, l]) => h('option', { value: v }, l)));
+  const fileInput = h('input', { type: 'file', accept: '.csv,text/csv,text/plain', hidden: true, onchange: () => fileInput.files[0] && upload(fileInput.files[0]) });
+  async function upload(file) {
+    if (file.size > 3 * 1024 * 1024) { toast('That file is larger than 3 MB', true); return; }
+    const r = await act(() => file.text().then(csv => api('POST', '/bank/import', { name: file.name, csv, dateOrder: order.value })));
+    fileInput.value = '';
+    if (!r) return;
+    toast(`${plural(r.added, 'deposit')} added, ${r.autoMatched} matched automatically` + (r.duplicates ? `, ${r.duplicates} already imported` : ''));
+    if (r.errors && r.errors.length) dialog({ title: 'Some rows were skipped', body: h('pre', { class: 'msg' }, r.errors.join('\n')) });
+    reload();
+  }
+  const drop = h('div', { class: 'drop', ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
+    ondrop: e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); } },
+    h('div', { class: 'grow' }, h('b', {}, 'Import a bank statement'), h('div', { class: 'muted small' }, 'Drop a CSV export here. Money in is matched to unpaid invoices; money out is ignored. Importing the same file twice adds nothing.')),
+    order, fileInput, h('button', { class: 'btn primary', onclick: () => fileInput.click() }, 'Choose file'));
+  const body = h('div', { class: 'card' });
+  const tabBar = h('div', { class: 'tabs', role: 'tablist' });
+  const inTab = (l, t) => t === 'review' ? (l.state === 'unmatched' || l.state === 'partial') : l.state === t;
+  function allocate(line) {
+    get('/invoices?state=unpaid').then(open => {
+      const candidates = open.filter(i => i.currency === line.currency);
+      if (!candidates.length) { toast(`There are no unpaid ${line.currency} invoices`, true); return; }
+      const suggested = new Map((line.suggestion ? line.suggestion.allocations : []).map(a => [a.invoiceId, a.amount]));
+      const left = h('b', {});
+      const inputs = candidates.map(i => ({ i, input: h('input', { type: 'text', class: 'num', inputmode: 'decimal', style: 'width:120px', placeholder: '0.00', 'aria-label': `Amount for ${i.number}`, value: suggested.has(i.id) ? plain(suggested.get(i.id), line.currency) : '' }) }));
+      const sum = () => inputs.reduce((t, r) => t + (parseMoney(r.input.value || '0', line.currency) || 0), 0);
+      const update = () => { const rest = line.remaining - sum(); left.textContent = money(rest, line.currency); left.className = rest < 0 ? 'error-text' : ''; };
+      inputs.forEach(r => r.input.addEventListener('input', update));
+      dialog({ title: 'Match this deposit', wide: true, submit: 'Record payments', hint: `${line.description} · ${day(line.day)} · ${money(line.remaining, line.currency)} to place`,
+        body: [h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Customer'), h('th', { class: 'num' }, 'Owed'), h('th', { class: 'num' }, 'Apply'))),
+          h('tbody', {}, inputs.map(r => h('tr', {}, h('td', { class: 'strong' }, r.i.number), h('td', {}, r.i.customerName), h('td', { class: 'num' }, money(r.i.balance, line.currency)),
+            h('td', { class: 'num' }, r.input)))))), h('div', { style: 'display:flex;justify-content:space-between' }, h('span', { class: 'muted' }, 'Left on the deposit'), left)],
+        onSubmit: async () => {
+          const allocations = [];
+          for (const r of inputs) {
+            if (!r.input.value.trim()) continue;
+            const v = parseMoney(r.input.value, line.currency);
+            if (v == null) throw new Error(`The amount for ${r.i.number} is not a number`);
+            if (v > 0) allocations.push({ invoiceId: r.i.id, amount: v });
+          }
+          if (!allocations.length) throw new Error('Enter an amount against at least one invoice');
+          await api('POST', `/bank/${line.id}/apply`, { allocations });
+          toast('Deposit matched'); reload();
+        } });
+      update();
+    }).catch(e => toast(e.message, true));
+  }
+  function draw() {
+    fill(tabBar, [['review', 'To review'], ['matched', 'Matched'], ['ignored', 'Ignored']].map(([k, label]) =>
+      h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; draw(); } }, label, h('span', {}, lines.filter(l => inTab(l, k)).length))));
+    const rows = lines.filter(l => inTab(l, tab));
+    fill(body, rows.length ? rows.map(l => {
+      const s = l.suggestion;
+      return h('div', { class: 'bankline' },
+        h('div', {}, h('div', { class: 'desc' }, l.description || 'No description'), h('div', { class: 'muted small' }, day(l.day) + (l.state === 'partial' ? ` · ${money(l.remaining, l.currency)} still to place` : ''))),
+        h('div', { class: 'amount' }, money(l.amount, l.currency)),
+        l.payments.length ? h('div', { class: 'suggest' }, h('div', { class: 'allocs' }, l.payments.map(p => h('div', {}, h('a', { href: '#/invoices/' + p.invoiceId, style: 'text-decoration:underline' }, `${p.invoiceNumber} · ${p.customerName}`), h('b', {}, money(p.amount, l.currency)))))) : null,
+        tab === 'review' ? h('div', { class: 'suggest' },
+          s ? [h('div', { class: 'top' }, h('span', { class: 'score ' + (s.score >= 90 ? 'high' : s.score >= 70 ? 'mid' : '') }, `${s.score}% match`), h('span', { class: 'reasons' }, s.reasons.join(' · '))),
+            h('div', { class: 'allocs' }, s.allocations.map(a => h('div', {}, h('span', {}, `${a.number} · ${a.customerName}`, h('span', { class: 'muted' }, ` (owes ${money(a.balance, l.currency)})`)), h('b', {}, money(a.amount, l.currency)))),
+              s.leftover ? h('div', { class: 'muted' }, h('span', {}, 'Left unplaced'), h('span', {}, money(s.leftover, l.currency))) : null)]
+            : h('div', { class: 'reasons' }, 'No unpaid invoice fits this deposit.'),
+          h('div', { class: 'acts' },
+            s ? h('button', { class: 'btn sm primary', onclick: async () => { if (await act(() => api('POST', `/bank/${l.id}/apply`, { allocations: s.allocations.map(a => ({ invoiceId: a.invoiceId, amount: a.amount })) }), 'Deposit matched')) reload(); } }, 'Accept') : null,
+            h('button', { class: 'btn sm', onclick: () => allocate(l) }, s ? 'Choose differently' : 'Choose invoices'),
+            l.allocated ? null : h('button', { class: 'btn sm ghost', onclick: async () => { if (await act(() => api('POST', `/bank/${l.id}/ignore`), 'Deposit ignored')) reload(); } }, 'Not a customer payment'))) : null,
+        tab === 'ignored' ? h('div', { style: 'grid-column:1/-1' }, h('button', { class: 'btn sm', onclick: async () => { if (await act(() => api('POST', `/bank/${l.id}/restore`), 'Deposit restored')) reload(); } }, 'Restore')) : null);
+    }) : h('div', { class: 'empty' }, h('b', {}, tab === 'review' ? 'Nothing to review' : 'Nothing here'), tab === 'review' ? 'Every deposit has been matched to an invoice or set aside.' : ''));
+  }
+  shell('bank', [head('Bank', 'Match money received to the invoices it pays.'), drop, h('div', { class: 'toolbar' }, tabBar), body]);
+  draw();
+}
+
+// ---------- reminders ----------
+async function reminders() {
+  const data = await get('/reminders');
+  const reload = () => reminders();
+  const when = n => n === 0 ? ['On the due date', ''] : n < 0 ? [`${plural(-n, 'day')} before`, 'it is due'] : [`${plural(n, 'day')} after`, 'the due date'];
+  function edit(r) {
+    const offset = h('input', { type: 'number', min: '-60', max: '365', value: r ? r.offsetDays : 14 });
+    const subject = h('input', { type: 'text', value: r ? r.subject : 'Invoice {{invoice.number}} is {{days_overdue}} days overdue', maxlength: '200' });
+    const body = h('textarea', { rows: '9' }, r ? r.body : 'Hi {{customer.name}},\n\nInvoice {{invoice.number}} for {{amount_due}} was due on {{due_date}}.\n\nView it here: {{link}}\n\n{{business.name}}');
+    const active = h('input', { type: 'checkbox', checked: r ? r.active : true });
+    let last = body;
+    subject.addEventListener('focus', () => { last = subject; }); body.addEventListener('focus', () => { last = body; });
+    const chips = h('div', { class: 'chips' }, data.mergeFields.map(f => h('button', { class: 'chip', type: 'button', onclick: () => {
+      const at = last.selectionStart ?? last.value.length;
+      last.value = last.value.slice(0, at) + `{{${f}}}` + last.value.slice(last.selectionEnd ?? at);
+      last.focus(); last.selectionStart = last.selectionEnd = at + f.length + 4;
+    } }, `{{${f}}}`)));
+    dialog({ title: r ? 'Edit reminder' : 'New reminder', wide: true, submit: r ? 'Save changes' : 'Add reminder',
+      body: [field('Days from the due date', offset, 'negative is before, positive is after'), field('Subject', subject), field('Message', body), h('div', {}, h('div', { class: 'muted small', style: 'margin-bottom:6px' }, 'Insert a merge field'), chips), h('label', { class: 'check' }, active, 'Active')],
+      onSubmit: async () => {
+        const input = { offsetDays: Number(offset.value), subject: subject.value, body: body.value, active: active.checked };
+        if (r) await api('PUT', '/reminders/' + r.id, input); else await api('POST', '/reminders', input);
+        toast('Reminder saved'); reload();
+      } });
+  }
+  shell('reminders', [
+    head('Reminders', 'Sent on their own. A paid invoice is never chased, and a backlog collapses into one message.', [
+      h('button', { class: 'btn', onclick: async () => { const r = await act(() => api('POST', '/tick')); if (r) { toast(`${plural(r.remindersSent, 'reminder')} sent, ${plural(r.invoicesGenerated, 'recurring invoice')} created`); reload(); } } }, 'Run now'),
+      h('button', { class: 'btn primary', onclick: () => edit(null) }, icon('plus'), 'New reminder')]),
+    h('div', { class: 'card rail', style: 'margin-bottom:16px' }, data.rules.length ? data.rules.map(r => h('div', { class: 'rule' + (r.active ? '' : ' off') },
+      h('div', { class: 'when' }, when(r.offsetDays)[0], h('small', {}, when(r.offsetDays)[1])),
+      h('div', { style: 'min-width:0' }, h('div', { class: 'strong' }, r.subject), h('div', { class: 'muted small', style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, r.body.replace(/\s+/g, ' '))),
+      h('div', {}, r.active ? null : h('span', { class: 'pill plain' }, 'Off'), h('button', { class: 'icon-btn', 'aria-label': 'Edit reminder', onclick: () => edit(r) }, icon('edit')),
+        h('button', { class: 'icon-btn', 'aria-label': 'Delete reminder', onclick: () => confirmDialog('Delete this reminder?', 'It will stop being sent. Messages already sent stay in the outbox.', 'Delete reminder', async () => { await api('DELETE', '/reminders/' + r.id); toast('Reminder deleted'); reload(); }) }, icon('trash')))))
+      : h('div', { class: 'empty' }, h('b', {}, 'No reminders'), 'Late invoices will not be chased until you add one.')),
+    h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Outbox'), h('span', { class: 'note' }, 'Email is simulated: messages are recorded here and nothing leaves this machine')),
+      data.outbox.length ? h('div', { class: 'table-wrap', style: 'margin-top:8px' }, h('table', { class: 'table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Sent'), h('th', {}, 'To'), h('th', {}, 'Subject'), h('th', {}, 'Type'), h('th', {}, 'Result'))),
+        h('tbody', {}, data.outbox.map(m => h('tr', { class: 'link', tabindex: '0', onclick: () => show(m), onkeydown: e => { if (e.key === 'Enter') show(m); } },
+          h('td', { class: 'muted', style: 'white-space:nowrap' }, stamp(m.at)), h('td', {}, m.recipient || '–'), h('td', { class: 'strong' }, m.subject), h('td', { class: 'muted' }, m.kind),
+          h('td', {}, h('span', { class: 'pill ' + (m.status === 'sent' ? 'good' : 'bad') }, m.status === 'sent' ? 'Recorded' : 'Failed')))))))
+        : h('div', { class: 'empty' }, 'No messages yet.')),
+  ]);
+  function show(m) {
+    dialog({ title: m.subject, wide: true, hint: `${m.recipient || 'No recipient'} · ${stamp(m.at)}`,
+      body: [m.error ? h('p', { class: 'error-text' }, 'Not sent: ' + m.error) : null, h('pre', { class: 'msg' }, m.body), h('a', { class: 'btn sm', href: '#/invoices/' + m.invoiceId, style: 'width:fit-content', onclick: e => e.target.closest('dialog').close() }, 'Open the invoice')] });
+  }
+}
+
+// ---------- reports ----------
+async function reports() {
+  const [aging, forecast, cash, summary] = await Promise.all([get(withCurrency('/reports/aging')), get(withCurrency('/reports/forecast?weeks=8')), get(withCurrency('/reports/cash?months=12')), get(withCurrency('/overview')).then(o => o.summary)]);
+  const cur = aging.currency;
+  state.currency = cur;
+  const cell = v => h('td', { class: 'num' + (v ? '' : ' muted') }, v ? money(v, cur) : '–');
+  shell('reports', [
+    head('Reports', `Figures in ${cur}, as of ${day(state.meta.today)}`, [currencyPicker(summary.currencies)]),
+    h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'card-head' }, h('h2', {}, 'Aged receivables'), h('span', { class: 'note' }, 'What each customer owes, by how late it is')),
+      h('div', { class: 'body' }, agingBlock(aging.totals, cur)),
+      aging.rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Customer'), h('th', { class: 'num' }, 'Not due'), h('th', { class: 'num' }, '1–30'), h('th', { class: 'num' }, '31–60'), h('th', { class: 'num' }, '61–90'), h('th', { class: 'num' }, '90+'), h('th', { class: 'num' }, 'Total'))),
+        h('tbody', {}, aging.rows.map(r => h('tr', { class: 'link', tabindex: '0', onclick: () => location.hash = '#/customers/' + r.customerId, onkeydown: e => { if (e.key === 'Enter') location.hash = '#/customers/' + r.customerId; } },
+          h('td', { class: 'strong' }, r.customerName), cell(r.current), cell(r.d30), cell(r.d60), cell(r.d90), cell(r.older), h('td', { class: 'num strong' }, money(r.total, cur))))),
+        h('tfoot', {}, h('tr', {}, h('td', {}, 'Total'), ...['current', 'd30', 'd60', 'd90', 'older', 'total'].map(k => h('td', { class: 'num' }, money(aging.totals[k], cur))))))) : null),
+    h('div', { class: 'grid two even' },
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Cash forecast'), h('span', { class: 'note' }, 'Due date plus how late each customer usually pays')),
+        h('div', { class: 'table-wrap', style: 'margin-top:8px' }, h('table', { class: 'table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Week of'), h('th', { class: 'num' }, 'Invoices'), h('th', { class: 'num' }, 'Expected'), h('th', { class: 'num' }, 'Already late'))),
+          h('tbody', {}, forecast.weeks.map(w => h('tr', {}, h('td', {}, day(w.start)), h('td', { class: 'num' }, w.count), h('td', { class: 'num strong' }, w.expected ? money(w.expected, cur) : '–'), h('td', { class: 'num ' + (w.late ? 'error-text' : 'muted') }, w.late ? money(w.late, cur) : '–')))),
+          h('tfoot', {}, h('tr', {}, h('td', {}, 'Later than 8 weeks'), h('td'), h('td', { class: 'num' }, money(forecast.later, cur)), h('td')))))),
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Billed and collected'), h('span', { class: 'note' }, 'Last 12 months')),
+        h('div', { class: 'table-wrap', style: 'margin-top:8px' }, h('table', { class: 'table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Month'), h('th', { class: 'num' }, 'Billed'), h('th', { class: 'num' }, 'Collected'))),
+          h('tbody', {}, cash.slice().reverse().map(m => h('tr', {}, h('td', {}, `${monthLabel(m.month)} ${m.month.slice(0, 4)}`), h('td', { class: 'num' }, money(m.invoiced, cur)), h('td', { class: 'num strong' }, money(m.collected, cur))))))))),
+  ]);
+}
+
+// ---------- settings ----------
+async function settings() {
+  const s = await get('/settings');
+  const f = {
+    businessName: h('input', { type: 'text', value: s.businessName, maxlength: '120' }), businessEmail: h('input', { type: 'email', value: s.businessEmail }),
+    businessAddress: h('textarea', { rows: '3' }, s.businessAddress), currency: h('input', { type: 'text', value: s.currency, maxlength: '3', style: 'text-transform:uppercase' }),
+    timezone: h('input', { type: 'text', value: s.timezone, placeholder: 'Europe/London' }), numberPrefix: h('input', { type: 'text', value: s.numberPrefix, maxlength: '12' }),
+    nextNumber: h('input', { type: 'number', min: '1', value: s.nextNumber }), defaultTermsDays: h('input', { type: 'number', min: '0', max: '365', value: s.defaultTermsDays }),
+    defaultTax: h('input', { type: 'text', inputmode: 'decimal', value: String(s.defaultTaxBp / 100) }), baseUrl: h('input', { type: 'text', value: s.baseUrl }),
+    paymentInstructions: h('textarea', { rows: '3' }, s.paymentInstructions), sendReceipts: h('input', { type: 'checkbox', checked: s.sendReceipts }),
+  };
+  const error = h('p', { class: 'error-text', role: 'alert' });
+  shell('settings', [
+    head('Settings', 'How your invoices look and behave.'),
+    h('form', { class: 'card', style: 'max-width:760px', novalidate: true, onsubmit: async e => {
+      e.preventDefault(); error.textContent = '';
+      const tax = parseDecimal(f.defaultTax.value || '0', 2);
+      if (tax == null) { error.textContent = 'Default tax must be a percentage, like 20'; return; }
+      const next = { ...s, businessName: f.businessName.value, businessEmail: f.businessEmail.value.trim(), businessAddress: f.businessAddress.value, currency: f.currency.value.toUpperCase(), timezone: f.timezone.value.trim(), numberPrefix: f.numberPrefix.value,
+        nextNumber: Number(f.nextNumber.value), defaultTermsDays: Number(f.defaultTermsDays.value), defaultTaxBp: tax, baseUrl: f.baseUrl.value, paymentInstructions: f.paymentInstructions.value, sendReceipts: f.sendReceipts.checked };
+      try { await api('PUT', '/settings', next); state.meta.business = next.businessName; toast('Settings saved'); settings(); } catch (err) { error.textContent = err.message; }
+    } }, h('div', { class: 'body stack' },
+      h('div', { class: 'row' }, field('Business name', f.businessName), field('Business email', f.businessEmail)), field('Business address', f.businessAddress),
+      h('div', { class: 'row' }, field('Default currency', f.currency), field('Time zone', f.timezone, 'decides when a day starts'), field('Default terms', f.defaultTermsDays, 'days'), field('Default tax', f.defaultTax, '%')),
+      h('div', { class: 'row' }, field('Invoice number prefix', f.numberPrefix), field('Next number', f.nextNumber, 'given to the next invoice issued')),
+      field('Public address', f.baseUrl, 'where customers reach this server; used in email links'), field('How to pay', f.paymentInstructions, 'shown on every unpaid invoice'),
+      h('label', { class: 'check' }, f.sendReceipts, 'Email a receipt when an invoice is paid in full'), error,
+      h('div', { style: 'display:flex;justify-content:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Save settings')))),
+  ]);
+}
+
+// ---------- router ----------
+let navId = 0;
+async function route() {
+  const mine = ++navId;
+  const [path, queryString = ''] = (location.hash.slice(1) || '/').split('?');
+  const parts = path.split('/').filter(Boolean);
+  const params = new URLSearchParams(queryString);
+  document.querySelectorAll('dialog[open]').forEach(d => d.close());
+  try {
+    state.meta = await get('/meta');
+    if (mine !== navId) return;
+    const [a, b, c] = parts;
+    if (!a) await overview();
+    else if (a === 'invoices' && !b) await invoiceList(params);
+    else if (a === 'invoices' && b === 'new') await invoiceEditor(null, params);
+    else if (a === 'invoices' && c === 'edit') await invoiceEditor(Number(b), params);
+    else if (a === 'invoices') await invoiceDetail(Number(b));
+    else if (a === 'customers' && !b) await customerList();
+    else if (a === 'customers') await customerDetail(Number(b));
+    else if (a === 'recurring') await recurring();
+    else if (a === 'bank') await bank();
+    else if (a === 'reminders') await reminders();
+    else if (a === 'reports') await reports();
+    else if (a === 'settings') await settings();
+    else throw new ApiError('That page does not exist', 404);
+    document.title = (document.querySelector('.head h1')?.textContent || 'Remit') + ' · Remit';
+  } catch (e) {
+    if (e.status === 401 || mine !== navId) return;
+    if (!state.meta) { document.getElementById('app').replaceChildren(h('div', { class: 'gate' }, h('div', { class: 'card empty' }, h('b', {}, 'Cannot reach the server'), e.message, h('div', {}, h('button', { class: 'btn', onclick: route }, 'Try again'))))); return; }
+    shell('', [head(e.status === 404 ? 'Not found' : 'Something went wrong'), h('div', { class: 'card empty' }, h('b', {}, e.message), h('div', {}, h('a', { class: 'btn', href: '#/' }, 'Back to the overview')))]);
+  }
+}
+function start() { route(); }
+window.addEventListener('hashchange', route);
+start();

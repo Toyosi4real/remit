@@ -1,0 +1,124 @@
+# Remit
+
+Invoicing that chases its own payments. Remit issues invoices, bills retainers on a schedule, sends reminders before and after the due date, and matches the deposits in a bank statement to the invoices they pay.
+
+It is one self-contained program written in Swift: the ledger, the HTTP server and the console are compiled into a single 1.8 MB binary with no third-party dependencies. Data lives in one SQLite file.
+
+![Overview](docs/overview.png)
+
+## What it does
+
+- **Invoices.** Line items with quantity, unit price and tax rate, percentage or fixed discounts, drafts that get a number only when issued, part payments, void and duplicate. Every customer gets a private link to a printable copy of their invoice.
+- **Recurring billing.** Weekly, monthly, quarterly or yearly schedules that create the invoice and, if you want, issue and email it. A schedule anchored on the 31st bills on the last day of shorter months and returns to the 31st afterwards.
+- **Reminders.** Rules set by days before or after the due date. A paid invoice is never chased, and a server that was off for a week sends one message per invoice when it comes back, not four.
+- **Bank matching.** Import a CSV statement and Remit pairs each deposit with the invoices it pays. Certain matches are recorded on their own; the rest wait in a review queue with a score and the reason for it.
+- **Reports.** Aged receivables, billed against collected by month, days sales outstanding, and a cash forecast that shifts each invoice by how late that customer usually pays.
+
+| | |
+|---|---|
+| ![Invoice](docs/invoice.png) | ![Bank matching](docs/bank.png) |
+| ![Reports](docs/reports.png) | ![Dark theme](docs/overview-dark.png) |
+
+## Run it
+
+Requires Swift 6 and SQLite (already present on macOS; `apt-get install libsqlite3-dev` on Debian or Ubuntu).
+
+```bash
+swift build -c release
+```
+
+```bash
+.build/release/remit serve --demo
+```
+
+Open http://127.0.0.1:7900. `--demo` fills an empty database with seven months of history for a small design studio so every screen has something to show. Leave it off to start with empty books.
+
+```
+remit serve [--port 7900] [--host 127.0.0.1] [--data ./remit-data] [--key SECRET] [--demo]
+remit version
+```
+
+`--key` requires an access key for the console and the API. Customer invoice links stay open so customers can read what they owe. Remit listens on 127.0.0.1 unless told otherwise; put it behind a TLS proxy before exposing it.
+
+Email is simulated: every message is recorded in the outbox on the Reminders page and nothing leaves the machine. Sending for real means supplying one type that conforms to the `Mailer` protocol.
+
+## How the money is kept right
+
+**Amounts are integers.** Everything is stored in the currency's minor unit as a 64-bit integer. Quantity times price and percentage calculations go through a 128-bit intermediate and round half away from zero, so 0.1 + 0.2 is never a problem and nothing overflows quietly.
+
+**Totals add up.** A discount is spread across the lines with the largest-remainder method so the parts always sum to the whole, and tax is rounded once per rate, not once per line, which is what a tax return expects.
+
+**Numbers have no gaps.** A draft has no number. Issuing takes the next one inside the same transaction that changes the invoice, so a failed issue cannot burn a number.
+
+**Every change is one transaction.** Recording a payment, updating the balance, writing the history entry and queuing the receipt either all happen or none do. A bank deposit split across three invoices is applied in full or not at all.
+
+**Dates are civil dates.** An invoice is due on a calendar day in the business's time zone, not at an instant. Remit stores days as day counts and converts from the clock in exactly one place.
+
+## How deposits are matched
+
+Each deposit is scored against the unpaid invoices in its currency:
+
+| Evidence | Score |
+|---|---|
+| Quotes an invoice number, amount equals the balance | 99 |
+| Payer name matches a customer, amount pays everything they owe | 93 |
+| Payer name matches, amount equals exactly one invoice | 92 |
+| Payer name matches, amount equals one combination of invoices | 88 |
+| Quotes an invoice number, amount is less: a part payment | 80 |
+| Payer name matches, amount fits more than one invoice | 75 |
+| Amount equals one invoice, payer unknown | 70 |
+
+A match is recorded automatically only at 90 or above, with nothing left over and no second explanation that points at different invoices. Reference matching is strict on purpose: `INV-0042` does not match `INV-00421` or `PO-0042`.
+
+Importing is safe to repeat. Each line is fingerprinted, so importing the same file twice, or two statements that overlap, adds nothing, while two identical lines inside one file are both kept. Dates such as `03/04/2026` are read as day-first or month-first from the rest of the file, and when the file cannot settle it Remit asks instead of guessing.
+
+## API
+
+The console is a client of the same JSON API you can call yourself.
+
+| | |
+|---|---|
+| `GET /api/overview` | Figures for the overview page |
+| `GET POST /api/customers`, `GET PUT DELETE /api/customers/:id` | Customers |
+| `GET POST /api/invoices`, `GET PUT DELETE /api/invoices/:id` | Invoices |
+| `POST /api/invoices/:id/send` `void` `duplicate` `payments` | Issue, void, copy, record a payment |
+| `POST /api/preview` | Totals for lines that are not saved yet |
+| `GET POST /api/schedules`, `PUT DELETE /api/schedules/:id` | Recurring schedules |
+| `GET POST /api/reminders`, `PUT DELETE /api/reminders/:id` | Reminder rules and the outbox |
+| `POST /api/bank/import`, `GET /api/bank`, `POST /api/bank/:id/apply` `ignore` `restore` | Bank statements |
+| `GET /api/reports/aging` `cash` `forecast` | Reports |
+| `GET /api/export/invoices.csv` | Every invoice as CSV |
+
+```bash
+curl -s http://127.0.0.1:7900/api/reports/aging
+```
+
+Amounts are in minor units (`125000` is 1,250.00) and dates are `YYYY-MM-DD`. Errors come back as `{"error": "..."}` with a 400, 401, 404 or 409.
+
+## Layout
+
+```
+Sources/RemitCore   Money, dates, the ledger, automation, bank matching, reports, the API
+Sources/remit       Command line, the HTTP server, and the console (HTML, CSS, JavaScript)
+Sources/CSQLite     Module map for the system SQLite library
+Tests               90 tests
+```
+
+`RemitCore` has no knowledge of sockets or files beyond its database, and takes its clock and mailer as parameters, which is what lets the tests move time forward a day at a time and check exactly which reminders went out.
+
+## Tests
+
+```bash
+swift test
+```
+
+## Limits
+
+- One business per database, and one server per data folder (a lock file enforces it).
+- An invoice has one currency and a deposit can only pay invoices in the same currency. There is no exchange-rate handling.
+- No online card payments: Remit records payments made by bank transfer or entered by hand.
+- The HTTP server speaks plain HTTP/1.1 and closes each connection after one response. It is meant to sit behind a reverse proxy.
+
+## License
+
+MIT

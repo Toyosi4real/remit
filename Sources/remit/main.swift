@@ -1,0 +1,177 @@
+import Foundation
+import RemitCore
+
+#if canImport(Glibc)
+import Glibc
+#else
+import Darwin
+#endif
+
+let usage = """
+remit \(Remit.version): invoicing that chases its own payments
+
+Usage:
+  remit serve [--port 7900] [--host 127.0.0.1] [--data ./remit-data] [--key SECRET] [--demo]
+  remit version
+
+Options:
+  --port   Port for the console and API (default 7900)
+  --host   IPv4 address to listen on (default 127.0.0.1)
+  --data   Folder for the database (default ./remit-data)
+  --key    Require this access key for the console and API
+  --demo   Fill an empty database with seven months of sample history
+
+"""
+
+func fail(_ message: String, code: Int32) -> Never {
+    FileHandle.standardError.write(Data("remit: \(message)\n".utf8))
+    exit(code)
+}
+
+func run() -> Never {
+    var args = Array(CommandLine.arguments.dropFirst())
+    guard let command = args.first else { print(usage); exit(2) }
+    args.removeFirst()
+
+    switch command {
+    case "version", "--version", "-v":
+        print(Remit.version)
+        exit(0)
+    case "help", "--help", "-h":
+        print(usage)
+        exit(0)
+    case "serve":
+        break
+    default:
+        fail("unknown command “\(command)”. Run “remit help”.", code: 2)
+    }
+
+    var port = 7900
+    var host = "127.0.0.1"
+    var dataDir = "./remit-data"
+    var key: String?
+    var demo = false
+    var uiDir: String?
+    var i = 0
+    func value(_ flag: String) -> String {
+        i += 1
+        guard i < args.count else { fail("\(flag) needs a value", code: 2) }
+        return args[i]
+    }
+    while i < args.count {
+        switch args[i] {
+        case "--port":
+            let raw = value("--port")
+            guard let p = Int(raw), (1...65535).contains(p) else { fail("“\(raw)” is not a port (1 to 65535)", code: 2) }
+            port = p
+        case "--host": host = value("--host")
+        case "--data": dataDir = value("--data")
+        case "--key":
+            let k = value("--key")
+            guard !k.isEmpty else { fail("--key cannot be empty", code: 2) }
+            key = k
+        case "--demo": demo = true
+        case "--ui": uiDir = value("--ui")
+        default: fail("unknown option “\(args[i])”. Run “remit help”.", code: 2)
+        }
+        i += 1
+    }
+
+    signal(SIGPIPE, SIG_IGN)
+
+    do {
+        try FileManager.default.createDirectory(atPath: dataDir, withIntermediateDirectories: true)
+    } catch {
+        fail("cannot create \(dataDir): \(error.localizedDescription)", code: 1)
+    }
+
+    // One server per data folder: two would each send the same reminders.
+    let lockFd = open(dataDir + "/remit.lock", O_CREAT | O_RDWR, 0o644)
+    guard lockFd >= 0, flock(lockFd, LOCK_EX | LOCK_NB) == 0 else {
+        fail("\(dataDir) is in use by another remit server", code: 1)
+    }
+
+    let ledger: Ledger
+    do {
+        ledger = try Ledger(path: dataDir + "/remit.sqlite")
+        if demo, try ledger.customers(includeArchived: true).isEmpty {
+            try Demo.seed(ledger)
+            print("remit: demo data created")
+        }
+        var s = ledger.settings
+        if s.baseUrl == Settings().baseUrl, port != 7900 || host != "127.0.0.1" {
+            s.baseUrl = "http://\(host):\(port)"
+            try ledger.updateSettings(s)
+        }
+        let first = try ledger.tick()
+        if first != TickResult() {
+            print("remit: caught up: \(first.invoicesGenerated) recurring invoices, \(first.remindersSent) reminders sent")
+        }
+    } catch {
+        fail("cannot open the database in \(dataDir): \(error)", code: 1)
+    }
+
+    let api = API(ledger: ledger, key: key, demo: demo)
+    let assets: [String: (type: String, bytes: [UInt8])] = [
+        "/": ("text/html; charset=utf-8", PackageResources.index_html),
+        "/app.js": ("text/javascript; charset=utf-8", PackageResources.app_js),
+        "/style.css": ("text/css; charset=utf-8", PackageResources.style_css),
+        "/invoice.css": ("text/css; charset=utf-8", PackageResources.invoice_css),
+    ]
+    let assetDir = uiDir
+
+    let server: Server
+    do {
+        server = try Server(host: host, port: port) { request in
+            if let response = api.handle(request) { return response }
+            guard request.method == "GET" || request.method == "HEAD" else {
+                return HTTPResponse(status: 405, contentType: "text/plain; charset=utf-8", body: Data("method not allowed\n".utf8))
+            }
+            guard let asset = assets[request.path] else {
+                return HTTPResponse(status: 404, contentType: "text/plain; charset=utf-8", body: Data("not found\n".utf8))
+            }
+            var body = Data(asset.bytes)
+            if let assetDir, let fresh = FileManager.default.contents(atPath: assetDir + (request.path == "/" ? "/index.html" : request.path)) {
+                body = fresh
+            }
+            return HTTPResponse(status: 200, contentType: asset.type, body: body, headers: ["Cache-Control": "no-cache"])
+        }
+    } catch {
+        fail("\(error)", code: 1)
+    }
+
+    // Recurring invoices and reminders run once a minute for as long as the server is up.
+    let ticker = Thread {
+        while true {
+            Thread.sleep(forTimeInterval: 60)
+            do { try ledger.tick() } catch {
+                FileHandle.standardError.write(Data("remit: background run failed: \(error)\n".utf8))
+            }
+        }
+    }
+    ticker.start()
+
+    signal(SIGINT, SIG_IGN)
+    signal(SIGTERM, SIG_IGN)
+    let stopQueue = DispatchQueue(label: "remit.stop")
+    let sources = [SIGINT, SIGTERM].map { number -> DispatchSourceSignal in
+        let source = DispatchSource.makeSignalSource(signal: number, queue: stopQueue)
+        source.setEventHandler {
+            server.stop()
+            print("\nremit: stopped cleanly")
+            exit(0)
+        }
+        source.resume()
+        return source
+    }
+
+    print("remit: console at http://\(host):\(port)\(key == nil ? "" : " (access key required)")")
+    print("remit: data in \(dataDir)")
+    setvbuf(stdout, nil, _IOLBF, 0)
+    fflush(stdout)
+    server.run()
+    _ = sources
+    exit(0)
+}
+
+run()

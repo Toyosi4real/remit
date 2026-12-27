@@ -1,0 +1,136 @@
+import Foundation
+import Testing
+@testable import RemitCore
+
+@Suite struct APITests {
+    private func call(_ api: API, _ method: String, _ path: String, _ body: String? = nil, key: String? = nil, query: [String: String] = [:]) -> HTTPResponse? {
+        api.handle(HTTPRequest(method: method, path: path, query: query, headers: key.map { ["authorization": "Bearer " + $0] } ?? [:], body: Data((body ?? "").utf8)))
+    }
+    private func object(_ r: HTTPResponse?) -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: r?.body ?? Data())) as? [String: Any] ?? [:]
+    }
+
+    @Test func createsIssuesAndPaysAnInvoiceOverHTTP() throws {
+        let w = try World()
+        let api = API(ledger: w.ledger)
+        let c = call(api, "POST", "/api/customers", #"{"name":"Acme Ltd","email":"ap@acme.example","currency":"USD"}"#)
+        #expect(c?.status == 201)
+        let cid = object(c)["id"] as! Int
+        let created = call(api, "POST", "/api/invoices", #"{"customerId":\#(cid),"dueDay":"2026-03-31","lines":[{"description":"Design","qtyMilli":2500,"unitMinor":8000,"taxBp":1000}],"discount":{"kind":"percent","value":500}}"#)
+        #expect(created?.status == 201)
+        let inv = object(created)["invoice"] as! [String: Any]
+        #expect(inv["total"] as? Int == 20_900 && inv["state"] as? String == "draft" && inv["number"] == nil)   // 200.00 - 10.00 + 19.00
+        let id = inv["id"] as! Int
+        #expect((object(call(api, "POST", "/api/invoices/\(id)/send"))["invoice"] as? [String: Any])?["number"] as? String == "INV-0001")
+        #expect(call(api, "POST", "/api/invoices/\(id)/payments", #"{"amount":20900}"#)?.status == 201)
+        #expect((object(call(api, "GET", "/api/invoices/\(id)"))["invoice"] as? [String: Any])?["state"] as? String == "paid")
+        #expect(object(call(api, "GET", "/api/overview"))["business"] as? String == "Your business")
+    }
+
+    @Test func explainsBadRequests() throws {
+        let w = try World()
+        let api = API(ledger: w.ledger)
+        let c = try w.customer()
+        func error(_ method: String, _ path: String, _ body: String? = nil) -> (Int, String) {
+            let r = call(api, method, path, body)
+            return (r?.status ?? 0, object(r)["error"] as? String ?? "")
+        }
+        #expect(error("POST", "/api/customers", "{not json") == (400, "the request body is not valid JSON"))
+        #expect(error("POST", "/api/customers", "{}") == (400, "“name” is required"))
+        #expect(error("POST", "/api/customers", "") == (400, "the request has no body"))
+        #expect(error("POST", "/api/invoices", #"{"customerId":"x","lines":[]}"#) == (400, "“customerId” has the wrong type"))
+        #expect(error("POST", "/api/invoices", #"{"customerId":\#(c.id),"dueDay":"31/03/2026","lines":[]}"#) == (400, "“31/03/2026” is not a date (use YYYY-MM-DD)"))
+        #expect(error("POST", "/api/invoices", #"{"customerId":\#(c.id),"lines":[],"discount":{"kind":"bogus","value":1}}"#).0 == 400)
+        #expect(error("GET", "/api/invoices/999") == (404, "no invoice with id 999"))
+        #expect(error("GET", "/api/invoices/abc").0 == 404)
+        #expect(error("GET", "/api/nothing").0 == 404)
+        #expect(error("PATCH", "/api/invoices").0 == 404)
+        #expect(error("DELETE", "/api/customers/\(c.id)").0 == 200)
+        #expect(error("GET", "/api/overview?").0 == 404)
+        #expect(call(api, "GET", "/api/overview", query: ["currency": "dollars"])?.status == 400)
+        #expect(call(api, "GET", "/") == nil && call(api, "GET", "/app.js") == nil)
+    }
+
+    @Test func aKeyLocksTheAPIButNotTheCustomersLink() throws {
+        let w = try World()
+        let api = API(ledger: w.ledger, key: "s3cret-key")
+        let inv = try w.issued(try w.customer())
+        #expect(call(api, "GET", "/api/invoices")?.status == 401)
+        #expect(call(api, "GET", "/api/invoices", key: "wrong")?.status == 401)
+        #expect(call(api, "GET", "/api/invoices", key: "s3cret-key-and-more")?.status == 401)
+        #expect(call(api, "GET", "/api/invoices", key: "s3cret-key")?.status == 200)
+        #expect(call(api, "POST", "/api/tick")?.status == 401)
+        let meta = object(call(api, "GET", "/api/meta"))
+        #expect(meta["locked"] as? Bool == true && meta["business"] as? String == "")
+        #expect(call(api, "GET", "/i/" + inv.token)?.status == 200)
+        #expect(call(api, "GET", "/i/" + String(inv.token.dropLast()) + "x")?.status == 404)
+        #expect(call(api, "POST", "/i/" + inv.token)?.status == 404)
+    }
+
+    @Test func theCustomerPageEscapesEverything() throws {
+        let w = try World()
+        var s = w.ledger.settings
+        s.businessName = "Tom & <b>Jerry</b>"
+        s.paymentInstructions = "Line one\n<img src=x onerror=alert(1)>"
+        try w.ledger.updateSettings(s)
+        let c = try w.ledger.createCustomer(.init(name: "<script>alert('x')</script>", email: "a@b.example", address: "1 \"Quote\" St\nTown"))
+        let d = try w.ledger.createInvoice(.init(customerId: c.id, lines: [LineInput(description: "<i>Work</i>", qtyMilli: 1500, unitMinor: 1_000, taxBp: 750)], notes: "Thanks </p><script>"))
+        let inv = try w.ledger.sendInvoice(d.invoice.id).invoice
+        let page = API(ledger: w.ledger).handle(HTTPRequest(method: "GET", path: "/i/" + inv.token))!
+        #expect(page.contentType.hasPrefix("text/html") && page.headers["X-Robots-Tag"] == "noindex")
+        let html = page.text
+        #expect(!html.contains("<script>") && !html.contains("<img") && !html.contains("<i>Work"))
+        #expect(html.contains("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;"))
+        #expect(html.contains("Tom &amp; &lt;b&gt;Jerry&lt;/b&gt;"))
+        #expect(html.contains("1 &quot;Quote&quot; St<br>Town"))
+        #expect(html.contains("<td class=\"num\">1.5</td>") && html.contains("7.5%") && html.contains("$16.13"))
+        #expect(html.contains("Reference: <b>INV-0001</b>"))
+        #expect(try w.reload(inv).state == "viewed")
+    }
+
+    @Test func previewAndExport() throws {
+        let w = try World()
+        let api = API(ledger: w.ledger)
+        let t = object(call(api, "POST", "/api/preview", #"{"lines":[{"description":"x","qtyMilli":3000,"unitMinor":333,"taxBp":2000}]}"#))
+        #expect(t["subtotal"] as? Int == 999 && t["tax"] as? Int == 200 && t["total"] as? Int == 1_199)
+        #expect(call(api, "POST", "/api/preview", #"{"lines":[{"description":"x","qtyMilli":0,"unitMinor":1,"taxBp":0}]}"#)?.status == 400)
+        try w.issued(try w.customer())
+        let csv = call(api, "GET", "/api/export/invoices.csv")
+        #expect(csv?.contentType.hasPrefix("text/csv") == true && csv?.text.contains("INV-0001,Acme Ltd,sent,USD") == true)
+    }
+
+    @Test func bankEndpoints() throws {
+        let w = try World("2026-03-20")
+        let api = API(ledger: w.ledger)
+        let inv = try w.issued(try w.customer(), 5_000)
+        let body = try JSONSerialization.data(withJSONObject: ["name": "s.csv", "csv": "date,description,amount\n2026-03-12,SOMEONE,50.00\n2026-03-13,OTHER,1.00\n"])
+        let imported = call(api, "POST", "/api/bank/import", String(decoding: body, as: UTF8.self))
+        #expect(imported?.status == 201 && object(imported)["added"] as? Int == 2)
+        let lines = try w.ledger.bankLines()
+        let big = lines.first { $0.amount == 5_000 }!, small = lines.first { $0.amount == 100 }!
+        #expect(call(api, "POST", "/api/bank/\(big.id)/apply", #"{"allocations":[{"invoiceId":\#(inv.id),"amount":5000}]}"#)?.status == 200)
+        #expect(call(api, "POST", "/api/bank/\(small.id)/ignore")?.status == 200)
+        #expect(call(api, "POST", "/api/bank/\(small.id)/restore")?.status == 200)
+        #expect(object(call(api, "POST", "/api/bank/auto"))["matched"] as? Int == 0)
+        #expect(call(api, "GET", "/api/bank", query: ["state": "review"])?.text.contains("OTHER") == true)
+        #expect(try w.reload(inv).state == "paid")
+    }
+
+    @Test func theDemoReplaysCleanly() throws {
+        let w = try World("2026-12-27")
+        try Demo.seed(w.ledger)
+        let all = try w.ledger.invoices()
+        #expect(all.count > 60)
+        #expect(all.contains { $0.state == "overdue" } && all.contains { $0.state == "paid" } && all.filter { $0.state == "draft" }.count == 2)
+        // Every paid invoice is paid exactly; nothing is over-collected.
+        #expect(all.allSatisfy { $0.paid <= $0.total && ($0.status != "paid" || $0.paid == $0.total) })
+        let numbers = all.compactMap(\.number)
+        #expect(Set(numbers).count == numbers.count)
+        #expect(try w.ledger.bankLines(state: "review").count >= 3)
+        #expect(try w.ledger.summary().currency == "GBP")
+        // Seeding twice gives the same books: the demo is deterministic.
+        let again = try World("2026-12-27")
+        try Demo.seed(again.ledger)
+        #expect(try again.ledger.invoices().map(\.total) == all.map(\.total))
+    }
+}

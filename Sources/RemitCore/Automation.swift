@@ -1,0 +1,284 @@
+import Foundation
+
+extension Ledger {
+    // MARK: Recurring schedules
+
+    static let intervals = ["weekly", "monthly", "quarterly", "yearly"]
+
+    private func schedule(from r: Row) throws -> Schedule {
+        let lines = try JSONDecoder().decode([LineInput].self, from: Data(r.text("lines").utf8))
+        let discount = Discount.make(kind: r.text("discount_kind"), value: r.int("discount_value"))
+        return Schedule(id: r.int("id"), customerId: r.int("customer_id"), customerName: r.text("customer_name"),
+                        name: r.text("name"), interval: r.text("interval"), nextDay: r.day("next_day"),
+                        endDay: r.optDay("end_day"), termsDays: r.int("terms_days"), autoSend: r.bool("auto_send"),
+                        lines: lines, discount: discount, notes: r.text("notes"), active: r.bool("active"),
+                        currency: r.text("currency"), generated: r.int("generated"),
+                        amount: (try? Totals.compute(lines: lines, discount: discount).total) ?? 0)
+    }
+
+    private static let scheduleSelect = "SELECT s.*, c.name AS customer_name, c.currency FROM schedules s JOIN customers c ON c.id = s.customer_id"
+
+    public func schedules() throws -> [Schedule] {
+        try locked { try db.query(Ledger.scheduleSelect + " ORDER BY s.active DESC, s.next_day, s.id").map(schedule) }
+    }
+
+    public func schedule(_ id: Int64) throws -> Schedule {
+        try locked {
+            guard let row = try db.one(Ledger.scheduleSelect + " WHERE s.id = ?", [.int(id)]) else {
+                throw RemitError.notFound("no schedule with id \(id)")
+            }
+            return try schedule(from: row)
+        }
+    }
+
+    private func check(_ input: ScheduleInput) throws -> (name: String, terms: Int64, lines: String) {
+        let customer = try customer(input.customerId)
+        guard !customer.archived else { throw RemitError.conflict("\(customer.name) is archived") }
+        let name = input.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 120 else { throw RemitError.invalid("a schedule name is required (120 characters at most)") }
+        guard Ledger.intervals.contains(input.interval) else { throw RemitError.invalid("interval must be weekly, monthly, quarterly or yearly") }
+        if let end = input.endDay, end < input.nextDay { throw RemitError.invalid("the end date is before the next invoice date") }
+        let terms = input.termsDays ?? customer.termsDays
+        guard terms >= 0, terms <= 365 else { throw RemitError.invalid("payment terms must be 0 to 365 days") }
+        guard !input.lines.isEmpty else { throw RemitError.invalid("add at least one line") }
+        for (i, line) in input.lines.enumerated() where line.description.trimmingCharacters(in: .whitespaces).isEmpty {
+            throw RemitError.invalid("line \(i + 1): a description is required")
+        }
+        guard try Totals.compute(lines: input.lines, discount: input.discount ?? .none).total > 0 else {
+            throw RemitError.invalid("a schedule must bill more than zero")
+        }
+        return (name, terms, String(decoding: try JSONEncoder().encode(input.lines), as: UTF8.self))
+    }
+
+    @discardableResult
+    public func createSchedule(_ input: ScheduleInput) throws -> Schedule {
+        try write {
+            let c = try check(input)
+            let discount = input.discount ?? .none
+            let id = try db.run("""
+                INSERT INTO schedules(customer_id, name, interval, anchor, next_day, end_day, terms_days, auto_send, lines,
+                  discount_kind, discount_value, notes, active, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """, [.int(input.customerId), .text(c.name), .text(input.interval), .of(input.nextDay.civil.day),
+                      .of(input.nextDay), .of(input.endDay), .int(c.terms), .of(input.autoSend ?? true), .text(c.lines),
+                      .text(discount.kind), .int(discount.value), .text(input.notes ?? ""), .of(input.active ?? true), .int(now)])
+            return try schedule(id)
+        }
+    }
+
+    @discardableResult
+    public func updateSchedule(_ id: Int64, _ input: ScheduleInput) throws -> Schedule {
+        try write {
+            let existing = try schedule(id)
+            let c = try check(input)
+            let discount = input.discount ?? .none
+            // Moving the next date re-anchors the schedule; leaving it alone keeps the original day of the month.
+            let anchor: SQLValue = input.nextDay == existing.nextDay ? .int(try db.scalar("SELECT anchor FROM schedules WHERE id = ?", [.int(id)])) : .of(input.nextDay.civil.day)
+            try db.run("""
+                UPDATE schedules SET customer_id=?, name=?, interval=?, anchor=?, next_day=?, end_day=?, terms_days=?, auto_send=?,
+                  lines=?, discount_kind=?, discount_value=?, notes=?, active=? WHERE id=?
+                """, [.int(input.customerId), .text(c.name), .text(input.interval), anchor, .of(input.nextDay), .of(input.endDay),
+                      .int(c.terms), .of(input.autoSend ?? existing.autoSend), .text(c.lines), .text(discount.kind),
+                      .int(discount.value), .text(input.notes ?? ""), .of(input.active ?? existing.active), .int(id)])
+            return try schedule(id)
+        }
+    }
+
+    public func deleteSchedule(_ id: Int64) throws {
+        try write {
+            _ = try schedule(id)
+            try db.run("DELETE FROM schedules WHERE id = ?", [.int(id)])
+        }
+    }
+
+    static func advance(_ day: Day, interval: String, anchor: Int) -> Day {
+        switch interval {
+        case "weekly": day.adding(days: 7)
+        case "quarterly": day.adding(months: 3, anchor: anchor)
+        case "yearly": day.adding(months: 12, anchor: anchor)
+        default: day.adding(months: 1, anchor: anchor)
+        }
+    }
+
+    /// Creates every invoice that has fallen due on a schedule. After downtime it catches up one period at a
+    /// time, each dated for its own period, and stops at 36 periods so a mistyped start date cannot flood a customer.
+    func runSchedules() throws -> Int {
+        let today = self.today
+        var made = 0
+        for row in try db.query("SELECT s.*, c.archived FROM schedules s JOIN customers c ON c.id = s.customer_id WHERE s.active = 1 AND s.next_day <= ?", [.of(today)]) {
+            if row.bool("archived") { continue }
+            let id = row.int("id")
+            let s = try schedule(id)
+            var next = s.nextDay
+            var rounds = 0
+            var active = true
+            while active, next <= today, rounds < 36 {
+                let created = try createInvoice(
+                    InvoiceInput(customerId: s.customerId, issueDay: next, dueDay: next.adding(days: Int(s.termsDays)),
+                                 lines: s.lines, discount: s.discount, notes: s.notes),
+                    scheduleId: id)
+                if s.autoSend {
+                    let hasEmail = !(try customer(s.customerId)).email.isEmpty
+                    try sendInvoice(created.invoice.id, deliver: hasEmail)
+                }
+                made += 1
+                rounds += 1
+                next = Ledger.advance(next, interval: s.interval, anchor: Int(row.int("anchor")))
+                if let end = s.endDay, next > end { active = false }
+            }
+            try db.run("UPDATE schedules SET next_day = ?, active = ?, generated = generated + ? WHERE id = ?",
+                       [.of(next), .of(active), .of(rounds), .int(id)])
+        }
+        return made
+    }
+
+    // MARK: Reminder rules
+
+    private func rule(from r: Row) -> ReminderRule {
+        ReminderRule(id: r.int("id"), offsetDays: r.int("offset_days"), subject: r.text("subject"), body: r.text("body"), active: r.bool("active"))
+    }
+
+    public func reminderRules() throws -> [ReminderRule] {
+        try locked { try db.query("SELECT * FROM reminder_rules ORDER BY offset_days, id").map(rule) }
+    }
+
+    private func check(_ input: ReminderRuleInput, excluding id: Int64?) throws {
+        guard input.offsetDays >= -60, input.offsetDays <= 365 else { throw RemitError.invalid("a reminder can be from 60 days before to 365 days after the due date") }
+        guard !input.subject.trimmingCharacters(in: .whitespaces).isEmpty, input.subject.count <= 200, !input.subject.contains("\n") else {
+            throw RemitError.invalid("a one-line subject is required (200 characters at most)")
+        }
+        guard !input.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, input.body.count <= 5000 else {
+            throw RemitError.invalid("a message is required (5,000 characters at most)")
+        }
+        let unknown = Template.unknownFields(in: input.subject + "\n" + input.body)
+        guard unknown.isEmpty else {
+            throw RemitError.invalid(unknown == ["{{"] ? "a {{ is never closed with }}" : "unknown merge field\(unknown.count == 1 ? "" : "s"): " + unknown.map { "{{\($0)}}" }.joined(separator: ", "))
+        }
+        if try db.scalar("SELECT COUNT(*) FROM reminder_rules WHERE offset_days = ? AND id != ?", [.int(input.offsetDays), .int(id ?? 0)]) > 0 {
+            throw RemitError.conflict("there is already a reminder for that day")
+        }
+    }
+
+    @discardableResult
+    public func createReminderRule(_ input: ReminderRuleInput) throws -> ReminderRule {
+        try write {
+            try check(input, excluding: nil)
+            let id = try db.run("INSERT INTO reminder_rules(offset_days, subject, body, active) VALUES(?,?,?,?)",
+                                [.int(input.offsetDays), .text(input.subject.trimmingCharacters(in: .whitespaces)), .text(input.body), .of(input.active ?? true)])
+            return rule(from: try db.one("SELECT * FROM reminder_rules WHERE id = ?", [.int(id)])!)
+        }
+    }
+
+    @discardableResult
+    public func updateReminderRule(_ id: Int64, _ input: ReminderRuleInput) throws -> ReminderRule {
+        try write {
+            guard let existing = try db.one("SELECT * FROM reminder_rules WHERE id = ?", [.int(id)]) else {
+                throw RemitError.notFound("no reminder with id \(id)")
+            }
+            try check(input, excluding: id)
+            try db.run("UPDATE reminder_rules SET offset_days=?, subject=?, body=?, active=? WHERE id=?",
+                       [.int(input.offsetDays), .text(input.subject.trimmingCharacters(in: .whitespaces)), .text(input.body),
+                        .of(input.active ?? existing.bool("active")), .int(id)])
+            return rule(from: try db.one("SELECT * FROM reminder_rules WHERE id = ?", [.int(id)])!)
+        }
+    }
+
+    public func deleteReminderRule(_ id: Int64) throws {
+        try write {
+            try db.run("DELETE FROM reminder_rules WHERE id = ?", [.int(id)])
+            guard db.changes > 0 else { throw RemitError.notFound("no reminder with id \(id)") }
+            try db.run("DELETE FROM reminders_sent WHERE rule_id = ?", [.int(id)])
+        }
+    }
+
+    // MARK: Sending reminders
+
+    /// Whether a rule may fire for an invoice on `today`, ignoring whether it already has.
+    ///
+    /// Two cases are held back on purpose. A "due soon" note is pointless once the invoice is overdue. And a rule
+    /// whose day had already arrived when the invoice went out would land minutes after the invoice itself.
+    private func eligible(_ rule: ReminderRule, due: Day, sentDay: Day, today: Day) -> Bool {
+        let day = due.adding(days: Int(rule.offsetDays))
+        if day > today { return false }
+        if rule.offsetDays <= 0 && today > due { return false }
+        if day <= sentDay { return false }
+        return true
+    }
+
+    func upcomingReminder(for inv: Invoice) throws -> UpcomingReminder? {
+        guard inv.status == "open", let sentAt = inv.sentAt else { return nil }
+        let today = self.today
+        let sentDay = Day.at(sentAt, zone: settings.timezone)
+        let done = Set(try db.query("SELECT rule_id FROM reminders_sent WHERE invoice_id = ? AND outcome != 'retry'", [.int(inv.id)]).map { $0.int("rule_id") })
+        for rule in try reminderRules() where rule.active && !done.contains(rule.id) {
+            let day = inv.dueDay.adding(days: Int(rule.offsetDays))
+            if day <= sentDay { continue }
+            if day < today { continue }
+            return UpcomingReminder(day: day, subject: Template.render(rule.subject, fields(inv, try customer(inv.customerId))))
+        }
+        return nil
+    }
+
+    /// Sends the reminders that are due.
+    ///
+    /// When several rules have come due for one invoice (the server was off for a week), only the latest is sent
+    /// and the earlier ones are marked skipped: a customer gets one message, not a burst. A delivery failure is
+    /// retried up to three times, an hour or more apart, and then recorded as failed.
+    func runReminders() throws -> TickResult {
+        var result = TickResult()
+        let rules = try reminderRules().filter(\.active)
+        guard !rules.isEmpty else { return result }
+        let today = self.today
+        let zone = settings.timezone
+        for row in try db.query(Ledger.invoiceSelect + " WHERE i.status = 'open' AND i.sent_at IS NOT NULL") {
+            let inv = invoice(from: row, today: today)
+            let sentDay = Day.at(inv.sentAt ?? now, zone: zone)
+            var state: [Int64: (outcome: String, at: Int64, attempts: Int64)] = [:]
+            for r in try db.query("SELECT * FROM reminders_sent WHERE invoice_id = ?", [.int(inv.id)]) {
+                state[r.int("rule_id")] = (r.text("outcome"), r.int("at"), r.int("attempts"))
+            }
+            let due = rules.filter { rule in
+                guard eligible(rule, due: inv.dueDay, sentDay: sentDay, today: today) else { return false }
+                guard let s = state[rule.id] else { return true }
+                return s.outcome == "retry"
+            }
+            guard let latest = due.last else { continue }
+            for rule in due.dropLast() {
+                try db.run("INSERT INTO reminders_sent(invoice_id, rule_id, at, outcome) VALUES(?,?,?,'skipped') ON CONFLICT(invoice_id, rule_id) DO UPDATE SET outcome = 'skipped'",
+                           [.int(inv.id), .int(rule.id), .int(now)])
+                result.remindersSkipped += 1
+            }
+            let previous = state[latest.id]
+            if let p = previous, now < p.at + 3600 * p.attempts { continue }
+            let customer = try customer(inv.customerId)
+            let values = fields(inv, customer)
+            let ok = try mail(to: customer.email, subject: Template.render(latest.subject, values),
+                              body: Template.render(latest.body, values), kind: "reminder", invoiceId: inv.id)
+            let attempts = (previous?.attempts ?? 0) + 1
+            // No address is not worth retrying; a delivery error is, a few times.
+            let outcome = ok ? "sent" : (customer.email.isEmpty || attempts >= 3) ? "failed" : "retry"
+            try db.run("""
+                INSERT INTO reminders_sent(invoice_id, rule_id, at, outcome, attempts) VALUES(?,?,?,?,?)
+                ON CONFLICT(invoice_id, rule_id) DO UPDATE SET at = excluded.at, outcome = excluded.outcome, attempts = excluded.attempts
+                """, [.int(inv.id), .int(latest.id), .int(now), .text(outcome), .int(attempts)])
+            if ok {
+                result.remindersSent += 1
+                try log(inv.id, "reminder", "Reminder sent: \(Template.render(latest.subject, values))")
+            } else {
+                result.remindersFailed += 1
+                if outcome == "failed" { try log(inv.id, "reminder_failed", customer.email.isEmpty ? "Reminder not sent: no email address" : "Reminder could not be delivered") }
+            }
+        }
+        return result
+    }
+
+    /// One pass of everything that happens on its own: recurring invoices, then reminders.
+    @discardableResult
+    public func tick() throws -> TickResult {
+        try write {
+            let made = try runSchedules()
+            var result = try runReminders()
+            result.invoicesGenerated = made
+            return result
+        }
+    }
+}

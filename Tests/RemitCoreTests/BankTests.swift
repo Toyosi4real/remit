@@ -1,0 +1,322 @@
+import Foundation
+import Testing
+@testable import RemitCore
+
+@Suite struct CSVTests {
+    @Test func parsesQuotedFieldsAndEveryLineEnding() {
+        #expect(CSV.parse("a,b\r\n1,2\r\n") == [["a", "b"], ["1", "2"]])
+        #expect(CSV.parse("a,b\r1,2") == [["a", "b"], ["1", "2"]])
+        #expect(CSV.parse("\u{FEFF}a,b\n\"x, y\",\"say \"\"hi\"\"\"\n") == [["a", "b"], ["x, y", "say \"hi\""]])
+        #expect(CSV.parse("a,b\n\"two\nlines\",2\n\n") == [["a", "b"], ["two\nlines", "2"]])
+        #expect(CSV.parse("a;b;c\n1;2,5;3\n") == [["a", "b", "c"], ["1", "2,5", "3"]])
+        #expect(CSV.parse("a\tb\n1\t2\n") == [["a", "b"], ["1", "2"]])
+        #expect(CSV.parse("a,b\n,\n") == [["a", "b"], ["", ""]])
+        #expect(CSV.parse("").isEmpty)
+    }
+
+    @Test func exportsAreSafeToOpenInASpreadsheet() {
+        #expect(CSV.field("plain") == "plain")
+        #expect(CSV.field("a,b") == "\"a,b\"")
+        #expect(CSV.field("say \"hi\"") == "\"say \"\"hi\"\"\"")
+        #expect(CSV.field("=HYPERLINK(\"http://evil\")") == "\"'=HYPERLINK(\"\"http://evil\"\")\"")
+        #expect(CSV.field("@cmd") == "'@cmd")
+    }
+}
+
+@Suite struct MatcherTests {
+    private func inv(_ id: Int64, _ number: String, _ customer: Int64, _ name: String, _ balance: Int64, due: String = "2026-03-01") -> OpenInvoice {
+        OpenInvoice(id: id, number: number, customerId: customer, customerName: name, balance: balance, dueDay: day(due))
+    }
+
+    @Test func aQuotedNumberWithTheExactAmountIsCertain() {
+        let s = Matcher.suggest(amount: 10_000, description: "FASTER PAYMENT ACME INV-0042", open: [inv(1, "INV-0042", 1, "Acme Ltd", 10_000), inv(2, "INV-0043", 1, "Acme Ltd", 10_000)])!
+        #expect(s.score == 99 && s.auto && s.allocations.map(\.invoiceId) == [1] && s.leftover == 0)
+    }
+
+    @Test func recognisesTheWaysPeopleWriteAReference() {
+        #expect(Matcher.referenceStrength(number: "INV-0042", description: "payment inv 0042 thanks") == 2)
+        #expect(Matcher.referenceStrength(number: "INV-0042", description: "REF:INV0042") == 2)
+        #expect(Matcher.referenceStrength(number: "INV-0042", description: "inv42") == 2)
+        #expect(Matcher.referenceStrength(number: "INV-0042", description: "invoice 0042") == 1)
+        #expect(Matcher.referenceStrength(number: "INV-0042", description: "invoice 42") == 0)      // two digits alone are too common
+        #expect(Matcher.referenceStrength(number: "INV-0042", description: "INV-00421") == 0)
+        #expect(Matcher.referenceStrength(number: "INV-0042", description: "PO-0042") == 0)
+        #expect(Matcher.referenceStrength(number: "INV-0042", description: "ref 10042") == 0)
+        #expect(Matcher.referenceStrength(number: "2026-017", description: "paying 2026-017") == 2)
+        #expect(Matcher.referenceStrength(number: "2026-017", description: "paying 12026-017") == 0)
+    }
+
+    @Test func aQuotedNumberWithLessMoneyIsAPartPayment() {
+        let s = Matcher.suggest(amount: 4_000, description: "ACME INV-0042", open: [inv(1, "INV-0042", 1, "Acme Ltd", 10_000)])!
+        #expect(s.score == 80 && !s.auto && s.allocations[0].amount == 4_000)
+    }
+
+    @Test func aQuotedNumberWithMoreMoneyLeavesTheRestUnplaced() {
+        let s = Matcher.suggest(amount: 12_000, description: "ACME INV-0042", open: [inv(1, "INV-0042", 1, "Acme Ltd", 10_000)])!
+        #expect(s.score == 60 && !s.auto && s.allocations[0].amount == 10_000 && s.leftover == 2_000)
+    }
+
+    @Test func severalQuotedNumbersInOnePayment() {
+        let open = [inv(1, "INV-0042", 1, "Acme Ltd", 10_000), inv(2, "INV-0043", 1, "Acme Ltd", 2_500), inv(3, "INV-0044", 1, "Acme Ltd", 700)]
+        let s = Matcher.suggest(amount: 12_500, description: "ACME INV-0042 INV-0043", open: open)!
+        #expect(s.score == 99 && s.auto && s.allocations.map(\.amount) == [10_000, 2_500])
+    }
+
+    @Test func aRecognisedPayerWithAnExactAmount() {
+        let open = [inv(1, "INV-0001", 1, "Brightwater Dental Group", 22_000), inv(2, "INV-0002", 2, "Okafor Logistics", 5_000)]
+        let s = Matcher.suggest(amount: 22_000, description: "BACS BRIGHTWATER DENTAL", open: open)!
+        #expect(s.score == 92 && s.auto && s.allocations[0].invoiceId == 1)
+        #expect(Matcher.nameScore(name: "Brightwater Dental Group", description: "BACS BRIGHTWATER DENTAL") == 1)
+        #expect(Matcher.nameScore(name: "Calder & Rowe Architects", description: "CALDERROWE ARCH") < 0.5)
+        #expect(Matcher.nameScore(name: "The Payment Company Ltd", description: "PAYMENT FROM THE COMPANY") == 0)
+    }
+
+    @Test func twoInvoicesForTheSameAmountNeedAPerson() {
+        let open = [inv(1, "INV-0001", 1, "Lumen Robotics", 11_100, due: "2026-02-01"), inv(2, "INV-0002", 1, "Lumen Robotics", 11_100, due: "2026-03-01")]
+        let s = Matcher.suggest(amount: 11_100, description: "BACS LUMEN ROBOTICS LTD", open: open)!
+        #expect(s.score == 75 && !s.auto && s.allocations[0].invoiceId == 1)
+    }
+
+    @Test func oneDepositPayingEverythingACustomerOwes() {
+        let open = [inv(1, "INV-0001", 1, "Tideway Print Works", 3_000), inv(2, "INV-0002", 1, "Tideway Print Works", 4_500), inv(3, "INV-0003", 2, "Other Co", 7_500)]
+        let s = Matcher.suggest(amount: 7_500, description: "TIDEWAY PRINT WORKS", open: open)!
+        #expect(s.score == 93 && s.auto && s.allocations.map(\.invoiceId) == [1, 2])
+    }
+
+    @Test func oneDepositPayingSomeOfWhatACustomerOwes() {
+        let open = [inv(1, "INV-0001", 1, "Tideway Print Works", 3_000, due: "2026-01-01"), inv(2, "INV-0002", 1, "Tideway Print Works", 4_500, due: "2026-02-01"),
+                    inv(3, "INV-0003", 1, "Tideway Print Works", 9_999, due: "2026-03-01")]
+        let s = Matcher.suggest(amount: 7_500, description: "TIDEWAY PRINT WORKS", open: open)!
+        #expect(s.score == 88 && !s.auto && s.allocations.map(\.invoiceId) == [1, 2])
+        // 3,000 + 4,500 and 7,500 alone are both possible once a fourth invoice exists: then nothing is certain.
+        let more = open + [inv(4, "INV-0004", 1, "Tideway Print Works", 7_500, due: "2026-03-05")]
+        #expect(Matcher.suggest(amount: 7_500, description: "TIDEWAY PRINT WORKS", open: more)!.auto == false)
+    }
+
+    @Test func anAmountAloneIsOnlyAHint() {
+        let s = Matcher.suggest(amount: 5_000, description: "FASTER PAYMENT J SMITH", open: [inv(1, "INV-0001", 1, "Okafor Logistics", 5_000)])!
+        #expect(s.score == 70 && !s.auto)
+        let two = Matcher.suggest(amount: 5_000, description: "J SMITH", open: [inv(1, "INV-0001", 1, "Okafor Logistics", 5_000), inv(2, "INV-0002", 2, "Halden Marine", 5_000)])!
+        #expect(two.score == 45 && !two.auto)
+    }
+
+    @Test func nothingToSuggestForAStranger() {
+        #expect(Matcher.suggest(amount: 2_350, description: "INTEREST PAID", open: [inv(1, "INV-0001", 1, "Okafor Logistics", 5_000)]) == nil)
+        #expect(Matcher.suggest(amount: 100, description: "anything", open: []) == nil)
+    }
+
+    @Test func findsSubsetsWithoutTryingEveryCombination() {
+        let many = (1...16).map { inv(Int64($0), "INV-\($0)", 1, "Big Co", Int64($0) * 1_000) }
+        #expect(Matcher.subsets(of: many, summingTo: 3_000, limit: 3).map { $0.map(\.id) } == [[1, 2]])
+        #expect(Matcher.subsets(of: many, summingTo: 500, limit: 3).isEmpty)
+        #expect(Matcher.subsets(of: many, summingTo: 136_000, limit: 3).count == 1)
+        #expect(Matcher.subsets(of: many, summingTo: 30_000, limit: 3).count == 3)
+    }
+}
+
+@Suite struct BankTests {
+    @Test func importsDepositsAndMatchesTheCertainOnes() throws {
+        let w = try World("2026-03-20")
+        let acme = try w.customer("Acme Ltd")
+        let a = try w.issued(acme, 10_000), b = try w.issued(acme, 2_500)
+        let r = try w.ledger.importStatement(name: "march.csv", csv: """
+            Date,Description,Paid in,Paid out
+            2026-03-12,FASTER PAYMENT ACME \(a.number!),100.00,
+            2026-03-13,CARD PAYMENT COFFEE,,4.50
+            2026-03-14,MYSTERY DEPOSIT,25.00,
+            """)
+        #expect(r == ImportResult(added: 2, duplicates: 0, skippedDebits: 1, autoMatched: 1, errors: []))
+        let paid = try w.ledger.invoice(a.id)
+        #expect(paid.invoice.state == "paid" && paid.invoice.paidDay == day("2026-03-12") && paid.payments[0].bankLineId != nil)
+        #expect(try w.reload(b).state == "sent")
+        let review = try w.ledger.bankLines(state: "review")
+        #expect(review.count == 1 && review[0].description == "MYSTERY DEPOSIT" && review[0].suggestion?.score == 70)
+        #expect(try w.ledger.bankLines(state: "matched").count == 1)
+    }
+
+    @Test func importingTheSameFileTwiceAddsNothing() throws {
+        let w = try World("2026-03-20")
+        let csv = "date,description,amount\n2026-03-12,RENT,50.00\n2026-03-12,RENT,50.00\n2026-03-13,OTHER,1.00\n"
+        #expect(try w.ledger.importStatement(name: "a", csv: csv).added == 3)       // identical lines in one file are both real
+        let again = try w.ledger.importStatement(name: "a", csv: csv)
+        #expect(again.added == 0 && again.duplicates == 3)
+        let overlap = try w.ledger.importStatement(name: "b", csv: csv + "2026-03-14,NEW,2.00\n")
+        #expect(overlap.added == 1 && overlap.duplicates == 3)
+    }
+
+    @Test func readsTheColumnLayoutsBanksUse() throws {
+        let w = try World("2026-03-20")
+        #expect(try w.ledger.importStatement(name: "a", csv: "Transaction Date;Details;Reference;Amount;Currency\n12/03/2026;ACME;X1;1,250.00;EUR\n13/03/2026;FEE;;-2.00;EUR\n31/03/2026;ACME;X2;5.00;EUR\n").added == 2)
+        let line = try w.ledger.bankLines().last!
+        #expect(line.currency == "EUR" && line.amount == 125_000 && line.description == "ACME X1" && line.day == day("2026-03-12"))
+        #expect(try w.ledger.importStatement(name: "b", csv: "Posted,Memo,Credit,Debit\n03/25/2026,US STYLE,10.00,\n").added == 1)
+        #expect(try w.ledger.bankLines().first { $0.description == "US STYLE" }?.day == day("2026-03-25"))
+    }
+
+    @Test func refusesToGuessAmbiguousDates() throws {
+        let w = try World("2026-03-20")
+        let csv = "date,description,amount\n03/04/2026,A,1.00\n05/06/2026,B,2.00\n"
+        #expect(failure { _ = try w.ledger.importStatement(name: "a", csv: csv) }?.message.contains("day-first or month-first") == true)
+        #expect(try w.ledger.bankLines().isEmpty)
+        _ = try w.ledger.importStatement(name: "a", csv: csv, dateOrder: "mdy")
+        #expect(try w.ledger.bankLines().map(\.day).sorted() == [day("2026-03-04"), day("2026-05-06")])
+    }
+
+    @Test func reportsBadRowsAndKeepsTheGoodOnes() throws {
+        let w = try World("2026-03-20")
+        let r = try w.ledger.importStatement(name: "a", csv: "date,description,amount\nnot a date,X,1.00\n2026-03-01,Y,abc\n2026-03-02,Z,3.00\n2026-03-03,Q,1.005\n")
+        #expect(r.added == 1 && r.errors.count == 3)
+        #expect(r.errors[0] == "row 2: “not a date” is not a date")
+        #expect(r.errors[2].contains("more decimal places"))
+        #expect(failure { _ = try w.ledger.importStatement(name: "a", csv: "foo,bar\n1,2\n") }?.message.contains("no date column") == true)
+        #expect(failure { _ = try w.ledger.importStatement(name: "a", csv: "date,description,amount\n") } != nil)
+        #expect(failure { _ = try w.ledger.importStatement(name: "a", csv: "date,description,amount\nbad,X,1\n") }?.message.contains("no row could be read") == true)
+    }
+
+    @Test func allocationsAreAllOrNothing() throws {
+        let w = try World("2026-03-20")
+        let c = try w.customer()
+        let a = try w.issued(c, 6_000), b = try w.issued(c, 3_000)
+        _ = try w.ledger.importStatement(name: "a", csv: "date,description,amount\n2026-03-12,SOMEONE,80.00\n")
+        let line = try w.ledger.bankLines()[0]
+        // The second allocation is more than invoice b owes, so the first must not be kept either.
+        #expect(failure { _ = try w.ledger.applyBankLine(line.id, [.init(invoiceId: a.id, amount: 4_000), .init(invoiceId: b.id, amount: 3_001)]) } != nil)
+        #expect(try w.reload(a).paid == 0)
+        #expect(failure { _ = try w.ledger.applyBankLine(line.id, [.init(invoiceId: a.id, amount: 6_000), .init(invoiceId: b.id, amount: 3_000)]) }?.message.contains("more than the $80.00 left") == true)
+        #expect(failure { _ = try w.ledger.applyBankLine(line.id, [.init(invoiceId: a.id, amount: 1), .init(invoiceId: a.id, amount: 1)]) } != nil)
+        #expect(failure { _ = try w.ledger.applyBankLine(line.id, []) } != nil)
+        let partly = try w.ledger.applyBankLine(line.id, [.init(invoiceId: a.id, amount: 5_000)])
+        #expect(partly.state == "partial" && partly.remaining == 3_000)
+        let full = try w.ledger.applyBankLine(line.id, [.init(invoiceId: b.id, amount: 3_000)])
+        #expect(full.state == "matched" && full.payments.count == 2)
+        #expect(try w.reload(b).state == "paid" && (try w.reload(a)).balance == 1_000)
+    }
+
+    @Test func aDepositInAnotherCurrencyCannotPayAnInvoice() throws {
+        let w = try World("2026-03-20")
+        let inv = try w.issued(try w.customer(currency: "USD"), 5_000)
+        _ = try w.ledger.importStatement(name: "a", csv: "date,description,amount\n2026-03-12,ACME \(inv.number!),50.00\n", currency: "EUR")
+        let line = try w.ledger.bankLines()[0]
+        #expect(line.state == "unmatched" && line.suggestion == nil)
+        #expect(failure { _ = try w.ledger.applyBankLine(line.id, [.init(invoiceId: inv.id, amount: 5_000)]) }?.message.contains("is in USD but the deposit is in EUR") == true)
+    }
+
+    @Test func twoDepositsCannotBothPayTheSameInvoice() throws {
+        let w = try World("2026-03-20")
+        let inv = try w.issued(try w.customer(), 5_000)
+        let r = try w.ledger.importStatement(name: "a", csv: "date,description,amount\n2026-03-12,ACME \(inv.number!),50.00\n2026-03-13,ACME \(inv.number!),50.00\n")
+        #expect(r.added == 2 && r.autoMatched == 1)
+        #expect(try w.reload(inv).paid == 5_000)
+        #expect(try w.ledger.bankLines(state: "review").count == 1)
+    }
+
+    @Test func removingAPaymentPutsTheDepositBackForReview() throws {
+        let w = try World("2026-03-20")
+        let inv = try w.issued(try w.customer(), 5_000)
+        _ = try w.ledger.importStatement(name: "a", csv: "date,description,amount\n2026-03-12,ACME \(inv.number!),50.00\n")
+        let line = try w.ledger.bankLines()[0]
+        #expect(line.state == "matched")
+        #expect(failure { _ = try w.ledger.setBankLineIgnored(line.id, true) }?.kind == .conflict)
+        try w.ledger.deletePayment(line.payments[0].id)
+        #expect(try w.ledger.bankLine(line.id).state == "unmatched")
+        #expect(try w.ledger.setBankLineIgnored(line.id, true).state == "ignored")
+        #expect(try w.ledger.autoMatch() == 0)
+        #expect(failure { _ = try w.ledger.applyBankLine(line.id, [.init(invoiceId: inv.id, amount: 5_000)]) }?.kind == .conflict)
+        #expect(try w.ledger.setBankLineIgnored(line.id, false).suggestion?.auto == true)
+        #expect(try w.ledger.autoMatch() == 1)
+    }
+
+    @Test func aBackdatedDepositIsDatedWhenTheMoneyArrived() throws {
+        let w = try World("2026-03-20")
+        let inv = try w.issued(try w.customer(), 5_000, issue: "2026-03-01", due: "2026-03-10")
+        _ = try w.ledger.importStatement(name: "a", csv: "date,description,amount\n2026-03-08,ACME \(inv.number!),50.00\n")
+        #expect(try w.reload(inv).paidDay == day("2026-03-08"))
+        #expect(try w.ledger.customers()[0].averageDaysLate == -2)
+    }
+}
+
+@Suite struct ReportTests {
+    @Test func agingPutsEachInvoiceInOneColumn() throws {
+        let w = try World("2026-06-01")
+        let c = try w.customer()
+        // Due today, then 1, 30, 31, 60, 61, 90 and 91 days ago.
+        for (late, amount) in [(0, 1), (1, 10), (30, 100), (31, 1_000), (60, 10_000), (61, 100_000), (90, 1_000_000), (91, 10_000_000)] {
+            let due = day("2026-06-01").adding(days: -late)
+            try w.issued(c, Int64(amount), issue: due.adding(days: -14).description, due: due.description)
+        }
+        let a = try w.ledger.aging()
+        #expect(a.rows.count == 1)
+        #expect(a.totals.current == 1 && a.totals.d30 == 110 && a.totals.d60 == 11_000 && a.totals.d90 == 1_100_000 && a.totals.older == 10_000_000)
+        #expect(a.totals.total == 11_111_111)
+        #expect(a.rows[0].total == a.totals.total)
+    }
+
+    @Test func agingCountsOnlyWhatIsStillOwed() throws {
+        let w = try World("2026-06-01")
+        let c = try w.customer(), eur = try w.customer("Euro Co", currency: "EUR")
+        let part = try w.issued(c, 10_000, issue: "2026-05-01", due: "2026-05-15")
+        try w.ledger.recordPayment(part.id, .init(amount: 2_500))
+        try w.ledger.voidInvoice(try w.issued(c, 999).id)
+        _ = try w.draft(c, 777)
+        try w.issued(eur, 4_000)
+        #expect(try w.ledger.aging().totals.total == 7_500)
+        #expect(try w.ledger.aging(currency: "EUR").totals.total == 4_000)
+        #expect(try w.ledger.currencies() == ["EUR", "USD"])
+    }
+
+    @Test func summaryNumbers() throws {
+        let w = try World("2026-06-01")
+        let c = try w.customer()
+        let old = try w.issued(c, 30_000, issue: "2026-03-20", due: "2026-04-03")   // inside 90 days, outside 30
+        let recent = try w.issued(c, 60_000, issue: "2026-05-20", due: "2026-06-03")
+        _ = try w.draft(c)
+        try w.ledger.recordPayment(old.id, .init(amount: 30_000, day: day("2026-04-13")))
+        try w.ledger.recordPayment(recent.id, .init(amount: 15_000, day: day("2026-05-25")))
+        let s = try w.ledger.summary()
+        #expect(s.outstanding == 45_000 && s.overdue == 0 && s.openCount == 1 && s.draftCount == 1)
+        #expect(s.invoiced30 == 60_000 && s.collected30 == 15_000 && s.collectedPrev30 == 30_000)
+        #expect(s.dso == 45)                     // 45,000 owed against 90,000 billed in 90 days
+        #expect(s.averageDaysToPay == 24)
+        w.go("2026-06-04")
+        #expect(try w.ledger.summary().overdue == 45_000)
+    }
+
+    @Test func cashByMonth() throws {
+        let w = try World("2026-06-15")
+        let c = try w.customer()
+        let a = try w.issued(c, 10_000, issue: "2026-04-30", due: "2026-05-14")
+        try w.issued(c, 5_000, issue: "2026-06-01", due: "2026-06-15")
+        try w.ledger.recordPayment(a.id, .init(amount: 4_000, day: day("2026-05-31")))
+        try w.ledger.recordPayment(a.id, .init(amount: 6_000, day: day("2026-06-01")))
+        let months = try w.ledger.cash(months: 3)
+        #expect(months == [CashMonth(month: "2026-04", invoiced: 10_000, collected: 0), CashMonth(month: "2026-05", invoiced: 0, collected: 4_000),
+                           CashMonth(month: "2026-06", invoiced: 5_000, collected: 6_000)])
+        #expect(try w.ledger.cash(months: 12).count == 12)
+    }
+
+    @Test func forecastShiftsByHowLateEachCustomerPays() throws {
+        let w = try World("2026-06-01")
+        let slow = try w.customer("Slow Co"), prompt = try w.customer("Prompt Co"), new = try w.customer("New Co")
+        let s1 = try w.issued(slow, 1_000, issue: "2026-04-01", due: "2026-04-15")
+        try w.ledger.recordPayment(s1.id, .init(amount: 1_000, day: day("2026-05-05")))     // 20 days late
+        let p1 = try w.issued(prompt, 1_000, issue: "2026-04-01", due: "2026-04-15")
+        try w.ledger.recordPayment(p1.id, .init(amount: 1_000, day: day("2026-04-11")))     // early counts as on time
+        try w.issued(slow, 50_000, issue: "2026-05-20", due: "2026-06-03")      // expected 23 June: week 3
+        try w.issued(prompt, 7_000, issue: "2026-05-20", due: "2026-06-03")     // expected 3 June: week 0
+        try w.issued(new, 300, issue: "2026-05-20", due: "2026-06-03")          // no history: average of 20 and 0 is 10, so 13 June: week 1
+        try w.issued(prompt, 90, issue: "2026-05-01", due: "2026-05-15")        // already past its expected day
+        try w.issued(prompt, 5, issue: "2026-05-20", due: "2026-09-30")         // beyond the window
+        let f = try w.ledger.forecast(weeks: 4)
+        #expect(f.weeks.map(\.expected) == [7_090, 300, 0, 50_000])
+        #expect(f.weeks[0].late == 90 && f.weeks[0].count == 2)
+        #expect(f.later == 5 && f.total == 57_395)
+        #expect(f.weeks.map(\.start) == [day("2026-06-01"), day("2026-06-08"), day("2026-06-15"), day("2026-06-22")])
+    }
+
+    @Test func theExportEscapesWhatCustomersTyped() throws {
+        let w = try World("2026-06-01")
+        try w.issued(try w.customer("=cmd|' /C calc'!A0, Ltd"), 123_456)
+        let rows = CSV.parse(try w.ledger.exportInvoicesCSV())
+        #expect(rows.count == 2 && rows[1][0] == "INV-0001" && rows[1][1] == "'=cmd|' /C calc'!A0, Ltd" && rows[1][9] == "1234.56")
+    }
+}
