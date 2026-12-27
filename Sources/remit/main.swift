@@ -167,8 +167,7 @@ func run() -> Never {
 
     print("remit: console at http://\(host):\(port)\(key == nil ? "" : " (access key required)")")
     print("remit: data in \(dataDir)")
-    setvbuf(stdout, nil, _IOLBF, 0)
-    fflush(stdout)
+    fflush(nil)     // the address is visible at once even when output goes to a file
     server.run()
     _ = sources
     exit(0)
