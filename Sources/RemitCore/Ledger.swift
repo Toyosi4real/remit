@@ -73,6 +73,13 @@ public final class Ledger: @unchecked Sendable {
                 try db.exec("PRAGMA user_version = 2")
             }
         }
+        if version < 3 {
+            // The customer's purchase order number: many accounts departments will not pay an invoice without it.
+            try db.tx {
+                try db.exec("ALTER TABLE invoices ADD COLUMN po_number TEXT NOT NULL DEFAULT ''")
+                try db.exec("PRAGMA user_version = 3")
+            }
+        }
     }
 
     private func createSchema() throws {
@@ -391,7 +398,7 @@ public final class Ledger: @unchecked Sendable {
 
 public enum Template {
     public static let fields = ["customer.name", "invoice.number", "invoice.total", "amount_due", "due_date",
-                                "days_overdue", "link", "business.name"]
+                                "days_overdue", "link", "business.name", "po_number"]
 
     /// The names inside {{ }} that are not merge fields. A rule with one of these is refused when it is saved,
     /// so a typo never reaches a customer as literal braces.

@@ -207,11 +207,11 @@ extension Ledger {
 
     public func exportInvoicesCSV() throws -> String {
         let all = try invoices()
-        var out = "number,customer,status,currency,issued,due,subtotal,discount,tax,total,paid,balance\n"
+        var out = "number,customer,status,currency,issued,due,subtotal,discount,tax,total,paid,balance,po number\n"
         for i in all where i.status != "draft" {
             let m = { (v: Int64) in Money.plain(v, currency: i.currency) }
             out += [i.number ?? "", i.customerName, i.state, i.currency, i.issueDay.description, i.dueDay.description,
-                    m(i.subtotal), m(i.discountAmount), m(i.tax), m(i.total), m(i.paid), m(i.balance)]
+                    m(i.subtotal), m(i.discountAmount), m(i.tax), m(i.total), m(i.paid), m(i.balance), i.poNumber]
                 .map(CSV.field).joined(separator: ",") + "\n"
         }
         return out

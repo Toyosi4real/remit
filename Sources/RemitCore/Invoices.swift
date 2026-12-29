@@ -23,7 +23,8 @@ extension Ledger {
             createdAt: r.int("created_at"), scheduleId: r.optInt("schedule_id"), subtotal: r.int("subtotal"),
             discountAmount: r.int("discount"), tax: r.int("tax"), total: total, paid: paid,
             balance: status == "open" ? total - paid : 0, daysOverdue: overdue ? Int64(today.n - due.n) : 0,
-            remindersPausedUntil: status == "open" ? r.optDay("remind_after").flatMap { $0 > today ? $0 : nil } : nil)
+            remindersPausedUntil: status == "open" ? r.optDay("remind_after").flatMap { $0 > today ? $0 : nil } : nil,
+            poNumber: r.text("po_number"))
     }
 
     func invoiceRow(_ id: Int64) throws -> Row {
@@ -88,7 +89,8 @@ extension Ledger {
                 all = all.filter { state == "unpaid" ? $0.status == "open" : $0.state == state }
             }
             if let q = search?.trimmingCharacters(in: .whitespaces).lowercased(), !q.isEmpty {
-                all = all.filter { ($0.number ?? "draft").lowercased().contains(q) || $0.customerName.lowercased().contains(q) }
+                all = all.filter { ($0.number ?? "draft").lowercased().contains(q) || $0.customerName.lowercased().contains(q)
+                    || $0.poNumber.lowercased().contains(q) }
             }
             return all
         }
@@ -99,6 +101,7 @@ extension Ledger {
         var issue: Day
         var due: Day
         var lines: [LineInput]
+        var po: String
         var discount: Discount
         var notes: String
         var totals: Totals
@@ -122,7 +125,9 @@ extension Ledger {
         let discount = input.discount ?? .none
         let notes = (input.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard notes.count <= 2000 else { throw RemitError.invalid("notes can be 2,000 characters at most") }
-        return CleanInvoice(customer: customer, issue: issue, due: due, lines: lines, discount: discount, notes: notes,
+        let po = (input.poNumber ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard po.count <= 60, !po.contains(where: \.isNewline) else { throw RemitError.invalid("a purchase order number is one line of 60 characters at most") }
+        return CleanInvoice(customer: customer, issue: issue, due: due, lines: lines, po: po, discount: discount, notes: notes,
                             totals: try Totals.compute(lines: lines, discount: discount))
     }
 
@@ -140,11 +145,11 @@ extension Ledger {
             let c = try clean(input)
             let id = try db.run("""
                 INSERT INTO invoices(customer_id, status, currency, issue_day, due_day, discount_kind, discount_value, notes,
-                  token, created_at, schedule_id, subtotal, discount, tax, total)
-                VALUES(?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  token, created_at, schedule_id, subtotal, discount, tax, total, po_number)
+                VALUES(?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, [.int(c.customer.id), .text(c.customer.currency), .of(c.issue), .of(c.due), .text(c.discount.kind),
                       .int(c.discount.value), .text(c.notes), .text(Ledger.token()), .int(now), .of(scheduleId),
-                      .int(c.totals.subtotal), .int(c.totals.discount), .int(c.totals.tax), .int(c.totals.total)])
+                      .int(c.totals.subtotal), .int(c.totals.discount), .int(c.totals.tax), .int(c.totals.total), .text(c.po)])
             try writeLines(id, c)
             try log(id, "created", scheduleId == nil ? "Draft created" : "Draft created by a recurring schedule")
             return try detail(try invoiceRow(id))
@@ -161,10 +166,10 @@ extension Ledger {
             let c = try clean(input)
             try db.run("""
                 UPDATE invoices SET customer_id=?, currency=?, issue_day=?, due_day=?, discount_kind=?, discount_value=?, notes=?,
-                  subtotal=?, discount=?, tax=?, total=? WHERE id=?
+                  subtotal=?, discount=?, tax=?, total=?, po_number=? WHERE id=?
                 """, [.int(c.customer.id), .text(c.customer.currency), .of(c.issue), .of(c.due), .text(c.discount.kind),
                       .int(c.discount.value), .text(c.notes), .int(c.totals.subtotal), .int(c.totals.discount),
-                      .int(c.totals.tax), .int(c.totals.total), .int(id)])
+                      .int(c.totals.tax), .int(c.totals.total), .text(c.po), .int(id)])
             try writeLines(id, c)
             return try detail(try invoiceRow(id))
         }
@@ -232,6 +237,7 @@ extension Ledger {
             "days_overdue": String(inv.daysOverdue),
             "link": s.baseUrl + "/i/" + inv.token,
             "business.name": s.businessName,
+            "po_number": inv.poNumber,
         ]
     }
 
@@ -279,7 +285,7 @@ extension Ledger {
             return try createInvoice(InvoiceInput(
                 customerId: d.invoice.customerId,
                 lines: d.lines.map { LineInput(description: $0.description, qtyMilli: $0.qtyMilli, unitMinor: $0.unitMinor, taxBp: $0.taxBp) },
-                discount: d.invoice.discount, notes: d.invoice.notes))
+                discount: d.invoice.discount, notes: d.invoice.notes))     // a new order needs its own PO number
         }
     }
 

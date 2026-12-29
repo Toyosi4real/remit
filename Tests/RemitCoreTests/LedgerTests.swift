@@ -384,6 +384,45 @@ import Testing
     }
 }
 
+@Suite struct PurchaseOrderTests {
+    @Test func aPurchaseOrderNumberTravelsWithTheInvoice() throws {
+        let w = try World()
+        let c = try w.customer()
+        let line = [LineInput(description: "Work", qtyMilli: 1000, unitMinor: 5_000, taxBp: 0)]
+        let d = try w.ledger.createInvoice(.init(customerId: c.id, lines: line, poNumber: "  PO-88213 "))
+        #expect(d.invoice.poNumber == "PO-88213")
+        #expect(try w.ledger.updateInvoice(d.invoice.id, .init(customerId: c.id, lines: line, poNumber: "PO-88214")).invoice.poNumber == "PO-88214")
+        let sent = try w.ledger.sendInvoice(d.invoice.id).invoice
+        #expect(try w.ledger.invoices(search: "88214").map(\.id) == [sent.id])
+        #expect(API(ledger: w.ledger).handle(HTTPRequest(method: "GET", path: "/i/" + sent.token))?.text.contains("<span>PO number</span><b>PO-88214</b>") == true)
+        #expect(CSV.parse(try w.ledger.exportInvoicesCSV())[1].last == "PO-88214")
+        #expect(try w.ledger.duplicateInvoice(sent.id).invoice.poNumber == "")      // a new order needs its own number
+        #expect(failure { _ = try w.ledger.createInvoice(.init(customerId: c.id, lines: line, poNumber: String(repeating: "9", count: 61))) } != nil)
+        #expect(failure { _ = try w.ledger.createInvoice(.init(customerId: c.id, lines: line, poNumber: "a\nb")) } != nil)
+        #expect(try w.ledger.createInvoice(.init(customerId: c.id, lines: line)).invoice.poNumber == "")
+    }
+
+    @Test func booksFromAnOlderVersionAreUpgradedInPlace() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("remit-test-" + UUID().uuidString).path
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let path = dir + "/remit.sqlite"
+        var number: String?
+        do {
+            let old = try Ledger(path: path)
+            let c = try old.createCustomer(.init(name: "Acme Ltd", email: "ap@acme.example"))
+            let d = try old.createInvoice(.init(customerId: c.id, lines: [LineInput(description: "Work", qtyMilli: 1000, unitMinor: 5_000, taxBp: 0)]))
+            number = try old.sendInvoice(d.invoice.id).invoice.number
+            // Put the file back to how version 1 left it.
+            try old.db.exec("ALTER TABLE invoices DROP COLUMN po_number; ALTER TABLE invoices DROP COLUMN remind_after; PRAGMA user_version = 1")
+        }
+        let upgraded = try Ledger(path: path)
+        let inv = try upgraded.invoices()[0]
+        #expect(inv.number == number && inv.poNumber == "" && inv.remindersPausedUntil == nil && inv.total == 5_000)
+        #expect(try upgraded.db.scalar("PRAGMA user_version") == 3)
+    }
+}
+
 @Suite struct PauseTests {
     @Test func aPromiseToPayHoldsTheReminders() throws {
         let w = try World("2026-03-01")

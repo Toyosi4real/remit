@@ -94,6 +94,8 @@ public struct Invoice: Codable, Equatable, Sendable {
     public var daysOverdue: Int64
     /// Set while reminders are on hold, for example after the customer promised a payment date.
     public var remindersPausedUntil: Day? = nil
+    /// The customer's purchase order number, when they gave one.
+    public var poNumber: String = ""
 }
 
 public struct InvoiceInput: Codable, Sendable {
@@ -103,8 +105,10 @@ public struct InvoiceInput: Codable, Sendable {
     public var lines: [LineInput]
     public var discount: Discount?
     public var notes: String?
+    public var poNumber: String?
     public init(customerId: Int64, issueDay: Day? = nil, dueDay: Day? = nil, lines: [LineInput],
-                discount: Discount? = nil, notes: String? = nil) {
+                discount: Discount? = nil, notes: String? = nil, poNumber: String? = nil) {
+        self.poNumber = poNumber
         self.customerId = customerId; self.issueDay = issueDay; self.dueDay = dueDay; self.lines = lines
         self.discount = discount; self.notes = notes
     }

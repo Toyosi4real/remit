@@ -340,7 +340,7 @@ public enum InvoicePage {
         <header><div><div class="biz">\(e(s.businessName))</div><div class="addr">\(block(s.businessAddress))</div><div class="addr">\(e(s.businessEmail))</div></div>
         <div class="meta"><div class="doc">Invoice</div><div class="no">\(number)</div><span class="pill \(status.tone)">\(e(status.label))</span></div></header>
         <section class="parties"><div><h2>Billed to</h2><div class="who">\(e(d.customer.name))</div><div class="addr">\(block(d.customer.address))</div></div>
-        <div class="dates"><div><span>Issued</span><b>\(inv.issueDay.long)</b></div><div><span>Due</span><b>\(inv.dueDay.long)</b></div></div></section>
+        <div class="dates"><div><span>Issued</span><b>\(inv.issueDay.long)</b></div><div><span>Due</span><b>\(inv.dueDay.long)</b></div>\(inv.poNumber.isEmpty ? "" : "<div><span>PO number</span><b>\(e(inv.poNumber))</b></div>")</div></section>
         <table><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Tax</th><th class="num">Amount</th></tr></thead><tbody>\(rows)</tbody></table>
         <section class="sums">\(sums)</section>
         \(inv.notes.isEmpty ? "" : "<section class=\"notes\"><h2>Notes</h2><p>\(block(inv.notes))</p></section>")

@@ -8,7 +8,7 @@ It is one self-contained program written in Swift: the ledger, the HTTP server a
 
 ## What it does
 
-- **Invoices.** Line items with quantity, unit price and tax rate, percentage or fixed discounts, drafts that get a number only when issued, part payments, void and duplicate. Every customer gets a private link to a printable copy of their invoice.
+- **Invoices.** Line items with quantity, unit price and tax rate, the customer's purchase order number, percentage or fixed discounts, drafts that get a number only when issued, part payments, void and duplicate. Every customer gets a private link to a printable copy of their invoice.
 - **Recurring billing.** Weekly, monthly, quarterly or yearly schedules that create the invoice and, if you want, issue and email it. A schedule anchored on the 31st bills on the last day of shorter months and returns to the 31st afterwards.
 - **Reminders.** Rules set by days before or after the due date. When a customer promises a date, pause that invoice's reminders until then. A paid invoice is never chased, and a server that was off for a week sends one message per invoice when it comes back, not four.
 - **Bank matching.** Import a CSV statement and Remit pairs each deposit with the invoices it pays. Certain matches are recorded on their own; the rest wait in a review queue with a score and the reason for it.

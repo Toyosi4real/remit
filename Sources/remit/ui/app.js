@@ -343,7 +343,7 @@ async function invoiceList(params) {
     head('Invoices', `${plural(all.length, 'invoice')}`, [
       h('button', { class: 'btn', onclick: exportCsv }, icon('down'), 'Export CSV'),
       h('a', { class: 'btn primary', href: '#/invoices/new' }, icon('plus'), 'New invoice')]),
-    h('div', { class: 'toolbar' }, tabBar, h('input', { type: 'search', placeholder: 'Search number or customer', 'aria-label': 'Search invoices', oninput: e => { q = e.target.value.trim().toLowerCase(); draw(); } })),
+    h('div', { class: 'toolbar' }, tabBar, h('input', { type: 'search', placeholder: 'Search number, customer or PO', 'aria-label': 'Search invoices', oninput: e => { q = e.target.value.trim().toLowerCase(); draw(); } })),
     body]);
   draw();
 }
@@ -366,7 +366,7 @@ function sheet(d, settings) {
     h('header', {}, h('div', {}, h('div', { class: 'biz' }, settings.businessName), h('div', { class: 'addr' }, lines(settings.businessAddress)), h('div', { class: 'addr' }, settings.businessEmail)),
       h('div', { class: 'meta' }, h('div', { class: 'doc' }, 'Invoice'), h('div', { class: 'no' }, i.number || 'Draft'), h('span', { class: 'pill ' + tone }, label))),
     h('section', { class: 'parties' }, h('div', {}, h('h2', {}, 'Billed to'), h('div', { class: 'who' }, d.customer.name), h('div', { class: 'addr' }, lines(d.customer.address))),
-      h('div', { class: 'dates' }, h('div', {}, h('span', {}, 'Issued'), h('b', {}, day(i.issueDay))), h('div', {}, h('span', {}, 'Due'), h('b', {}, day(i.dueDay))))),
+      h('div', { class: 'dates' }, h('div', {}, h('span', {}, 'Issued'), h('b', {}, day(i.issueDay))), h('div', {}, h('span', {}, 'Due'), h('b', {}, day(i.dueDay))), i.poNumber ? h('div', {}, h('span', {}, 'PO number'), h('b', {}, i.poNumber)) : null)),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Description'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Unit price'), h('th', { class: 'num' }, 'Tax'), h('th', { class: 'num' }, 'Amount'))),
       h('tbody', {}, d.lines.map(l => h('tr', {}, h('td', {}, l.description), h('td', { class: 'num' }, qty(l.qtyMilli)), h('td', { class: 'num' }, money(l.unitMinor, cur)), h('td', { class: 'num' }, l.taxBp ? pct(l.taxBp) : '–'), h('td', { class: 'num' }, money(l.amount, cur)))))),
     h('section', { class: 'sums' },
@@ -520,9 +520,10 @@ async function invoiceEditor(id, params) {
   due.addEventListener('input', () => { dueTouched = true; });
   issue.addEventListener('input', () => { if (!dueTouched && issue.value) due.value = addDays(issue.value, customer.termsDays); });
   const notes = h('textarea', { rows: '3', placeholder: 'Shown on the invoice. Optional.', maxlength: '2000' }, existing ? existing.invoice.notes : '');
+  const po = h('input', { type: 'text', maxlength: '60', placeholder: 'Optional', value: existing ? existing.invoice.poNumber : '' });
   const linesHost = h('div');
   let editor, discount, timer, seq = 0;
-  function collect() { return { customerId: customer.id, issueDay: issue.value || undefined, dueDay: due.value || undefined, lines: editor.read(), discount: discount.read(), notes: notes.value }; }
+  function collect() { return { customerId: customer.id, issueDay: issue.value || undefined, dueDay: due.value || undefined, lines: editor.read(), discount: discount.read(), notes: notes.value, poNumber: po.value }; }
   function preview() {
     clearTimeout(timer);
     timer = setTimeout(async () => {
@@ -571,7 +572,7 @@ async function invoiceEditor(id, params) {
   shell('invoices', [
     head(id ? 'Edit draft' : 'New invoice', 'A draft has no number until it is issued.', null, id ? ['#/invoices/' + id, 'Back to the draft'] : ['#/invoices', 'Invoices']),
     h('div', { class: 'card' }, h('div', { class: 'body stack' },
-      h('div', { class: 'row' }, field('Customer', pick), field('Issue date', issue), field('Due date', due)),
+      h('div', { class: 'row' }, field('Customer', pick), field('Issue date', issue), field('Due date', due), field('PO number', po, 'theirs')),
       linesHost,
       h('div', { class: 'grid two even', style: 'margin:0;align-items:start' }, h('div', { class: 'stack' }, field('Discount', discountHost), field('Notes', notes)), totals),
       error,
