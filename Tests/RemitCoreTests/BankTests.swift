@@ -313,6 +313,29 @@ import Testing
         #expect(f.weeks.map(\.start) == [day("2026-06-01"), day("2026-06-08"), day("2026-06-15"), day("2026-06-22")])
     }
 
+    @Test func paymentsExportCoversARangeOfDays() throws {
+        let w = try World("2026-06-15")
+        let inv = try w.issued(try w.customer(), 10_000, issue: "2026-04-30", due: "2026-05-14")
+        try w.ledger.recordPayment(inv.id, .init(amount: 4_000, day: day("2026-05-31"), method: "card", reference: "ch_1"))
+        try w.ledger.recordPayment(inv.id, .init(amount: 6_000, day: day("2026-06-01")))
+        let all = CSV.parse(try w.ledger.exportPaymentsCSV())
+        #expect(all.count == 3 && all[0][0] == "date" && all[1] == ["2026-05-31", "INV-0001", "Acme Ltd", "USD", "40.00", "card", "ch_1", "entered"])
+        #expect(all[2][0] == "2026-06-01")                                                  // oldest first
+        #expect(CSV.parse(try w.ledger.exportPaymentsCSV(from: day("2026-06-01"))).count == 2)
+        #expect(CSV.parse(try w.ledger.exportPaymentsCSV(to: day("2026-05-31"))).count == 2)
+        #expect(CSV.parse(try w.ledger.exportPaymentsCSV(from: day("2026-05-31"), to: day("2026-06-01"))).count == 3)
+        #expect(failure { _ = try w.ledger.exportPaymentsCSV(from: day("2026-06-02"), to: day("2026-06-01")) } != nil)
+    }
+
+    @Test func agingExportMatchesTheReport() throws {
+        let w = try World("2026-06-01")
+        try w.issued(try w.customer("Slow, Co"), 5_000, issue: "2026-04-01", due: "2026-04-15")
+        try w.issued(try w.customer("New Co"), 700)
+        let rows = CSV.parse(try w.ledger.exportAgingCSV())
+        #expect(rows.count == 4 && rows[1] == ["Slow, Co", "USD", "0.00", "0.00", "50.00", "0.00", "0.00", "50.00"])
+        #expect(rows[3] == ["Total", "USD", "7.00", "0.00", "50.00", "0.00", "0.00", "57.00"])
+    }
+
     @Test func theExportEscapesWhatCustomersTyped() throws {
         let w = try World("2026-06-01")
         try w.issued(try w.customer("=cmd|' /C calc'!A0, Ltd"), 123_456)

@@ -178,6 +178,33 @@ extension Ledger {
         }
     }
 
+    /// Every payment received between two days (both included), oldest first: what a bookkeeper reconciles against the bank.
+    public func exportPaymentsCSV(from: Day? = nil, to: Day? = nil) throws -> String {
+        if let from, let to, from > to { throw RemitError.invalid("the first day is after the last") }
+        let rows = try locked {
+            try payments(where: "p.day >= ? AND p.day <= ?", [.int(Int64(from?.n ?? Int(Int32.min))), .int(Int64(to?.n ?? Int(Int32.max)))], limit: 1_000_000)
+        }
+        var out = "date,invoice,customer,currency,amount,method,reference,source\n"
+        for p in rows.reversed() {
+            out += [p.day.description, p.invoiceNumber, p.customerName, p.currency, Money.plain(p.amount, currency: p.currency),
+                    p.method, p.reference, p.bankLineId == nil ? "entered" : "bank statement"]
+                .map(CSV.field).joined(separator: ",") + "\n"
+        }
+        return out
+    }
+
+    /// The aged receivables table, one row per customer and a total, for the accountant's spreadsheet.
+    public func exportAgingCSV(currency: String? = nil) throws -> String {
+        let report = try aging(currency: currency)
+        let m = { (v: Int64) in Money.plain(v, currency: report.currency) }
+        var out = "customer,currency,not due,1-30 days,31-60 days,61-90 days,over 90 days,total\n"
+        for r in report.rows + [report.totals] {
+            out += ([r.customerName, report.currency]
+                    + [r.current, r.d30, r.d60, r.d90, r.older, r.total].map(m)).map(CSV.field).joined(separator: ",") + "\n"
+        }
+        return out
+    }
+
     public func exportInvoicesCSV() throws -> String {
         let all = try invoices()
         var out = "number,customer,status,currency,issued,due,subtotal,discount,tax,total,paid,balance\n"

@@ -250,9 +250,21 @@ public final class API: Sendable {
             case "forecast": return json(try ledger.forecast(currency: currency, weeks: Int(req.query["weeks"] ?? "") ?? 8))
             default: throw RemitError.notFound("not found")
             }
-        case ("GET", 2, "export") where r[1] == "invoices.csv":
-            return HTTPResponse(status: 200, contentType: "text/csv; charset=utf-8", body: Data(try ledger.exportInvoicesCSV().utf8),
-                                headers: ["Content-Disposition": "attachment; filename=\"invoices.csv\"", "Cache-Control": "no-store"])
+        case ("GET", 2, "export"):
+            let day = { (name: String) throws -> Day? in
+                guard let raw = req.query[name], !raw.isEmpty else { return nil }
+                guard let d = Day(raw) else { throw RemitError.invalid("“\(raw)” is not a date (use YYYY-MM-DD)") }
+                return d
+            }
+            let csv: String
+            switch r[1] {
+            case "invoices.csv": csv = try ledger.exportInvoicesCSV()
+            case "payments.csv": csv = try ledger.exportPaymentsCSV(from: try day("from"), to: try day("to"))
+            case "aging.csv": csv = try ledger.exportAgingCSV(currency: currency)
+            default: throw RemitError.notFound("not found")
+            }
+            return HTTPResponse(status: 200, contentType: "text/csv; charset=utf-8", body: Data(csv.utf8),
+                                headers: ["Content-Disposition": "attachment; filename=\"\(r[1])\"", "Cache-Control": "no-store"])
         default:
             throw RemitError.notFound("not found")
         }

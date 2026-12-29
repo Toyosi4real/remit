@@ -99,6 +99,10 @@ import Testing
         try w.issued(try w.customer())
         let csv = call(api, "GET", "/api/export/invoices.csv")
         #expect(csv?.contentType.hasPrefix("text/csv") == true && csv?.text.contains("INV-0001,Acme Ltd,sent,USD") == true)
+        #expect(call(api, "GET", "/api/export/aging.csv")?.text.hasPrefix("customer,currency,not due") == true)
+        #expect(call(api, "GET", "/api/export/payments.csv", query: ["from": "2026-01-01"])?.headers["Content-Disposition"] == "attachment; filename=\"payments.csv\"")
+        #expect(call(api, "GET", "/api/export/payments.csv", query: ["from": "1 Jan"])?.status == 400)
+        #expect(call(api, "GET", "/api/export/customers.csv")?.status == 404)
     }
 
     @Test func bankEndpoints() throws {

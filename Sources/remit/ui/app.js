@@ -347,12 +347,16 @@ async function invoiceList(params) {
     body]);
   draw();
 }
-async function exportCsv() {
-  const text = await act(() => get('/export/invoices.csv'));
+// Downloads go through fetch so they carry the access key, then are handed to the browser as a file.
+async function download(path, name) {
+  const text = await act(() => get(path));
   if (text == null) return;
-  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/csv' })), download: 'invoices.csv' });
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+  const a = h('a', { href: url, download: name });
   document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+const exportCsv = () => download('/export/invoices.csv', 'invoices.csv');
 function sheet(d, settings) {
   const i = d.invoice, cur = i.currency;
   const tone = { paid: 'good', overdue: 'bad', partial: 'warn', draft: '', void: '' }[i.state] ?? 'info';
@@ -819,7 +823,9 @@ async function reports() {
   state.currency = cur;
   const cell = v => h('td', { class: 'num' + (v ? '' : ' muted') }, v ? money(v, cur) : '–');
   shell('reports', [
-    head('Reports', `Figures in ${cur}, as of ${day(state.meta.today)}`, [currencyPicker(summary.currencies)]),
+    head('Reports', `Figures in ${cur}, as of ${day(state.meta.today)}`, [currencyPicker(summary.currencies),
+      h('button', { class: 'btn', onclick: () => download(withCurrency('/export/aging.csv'), `aged-receivables-${state.meta.today}.csv`) }, icon('down'), 'Aging CSV'),
+      h('button', { class: 'btn', onclick: () => download('/export/payments.csv', `payments-${state.meta.today}.csv`) }, icon('down'), 'Payments CSV')]),
     h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'card-head' }, h('h2', {}, 'Aged receivables'), h('span', { class: 'note' }, 'What each customer owes, by how late it is')),
       h('div', { class: 'body' }, agingBlock(aging.totals, cur)),
       aging.rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },

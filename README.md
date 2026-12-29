@@ -90,7 +90,7 @@ The console is a client of the same JSON API you can call yourself.
 | `GET POST /api/reminders`, `PUT DELETE /api/reminders/:id` | Reminder rules and the outbox |
 | `POST /api/bank/import`, `GET /api/bank`, `POST /api/bank/:id/apply` `ignore` `restore` | Bank statements |
 | `GET /api/reports/aging` `cash` `forecast` | Reports |
-| `GET /api/export/invoices.csv` | Every invoice as CSV |
+| `GET /api/export/invoices.csv` `payments.csv` `aging.csv` | CSV for a spreadsheet; payments take `from` and `to` |
 | `GET /healthz` | 200 while the database answers and the automation is running, 503 otherwise |
 
 ```bash
