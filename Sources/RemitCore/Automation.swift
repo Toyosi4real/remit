@@ -274,11 +274,24 @@ extension Ledger {
     /// One pass of everything that happens on its own: recurring invoices, then reminders.
     @discardableResult
     public func tick() throws -> TickResult {
-        try write {
+        let result = try write {
             let made = try runSchedules()
             var result = try runReminders()
             result.invoicesGenerated = made
             return result
+        }
+        locked { lastTick = now }
+        return result
+    }
+
+    /// What a load balancer or uptime check needs to know: can the books be read, and is the automation still running?
+    public func health(staleAfter seconds: Int64 = 300) -> Health {
+        locked {
+            guard (try? db.scalar("SELECT COUNT(*) FROM settings")) != nil else { return Health(ok: false, problem: "the database cannot be read") }
+            if let last = lastTick, now - last > seconds {
+                return Health(ok: false, problem: "recurring invoices and reminders last ran \((now - last) / 60) minutes ago")
+            }
+            return Health(ok: true, problem: nil)
         }
     }
 }

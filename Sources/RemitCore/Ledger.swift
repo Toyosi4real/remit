@@ -20,6 +20,8 @@ public final class Ledger: @unchecked Sendable {
     /// Lets the demo replay months of history through the same code paths the live system uses.
     var nowOverride: Int64?
     private var cachedSettings: Settings?
+    /// When recurring invoices and reminders last ran; nil until the first run.
+    var lastTick: Int64?
 
     public init(path: String, clock: Clock = .system, mailer: Mailer = SimulatedMailer()) throws {
         db = try Database(path: path)

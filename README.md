@@ -88,6 +88,7 @@ The console is a client of the same JSON API you can call yourself.
 | `POST /api/bank/import`, `GET /api/bank`, `POST /api/bank/:id/apply` `ignore` `restore` | Bank statements |
 | `GET /api/reports/aging` `cash` `forecast` | Reports |
 | `GET /api/export/invoices.csv` | Every invoice as CSV |
+| `GET /healthz` | 200 while the database answers and the automation is running, 503 otherwise |
 
 ```bash
 curl -s http://127.0.0.1:7900/api/reports/aging

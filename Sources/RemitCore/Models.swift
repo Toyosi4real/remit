@@ -241,3 +241,8 @@ public struct TickResult: Codable, Equatable, Sendable {
     public var remindersSkipped: Int = 0
     public init() {}
 }
+
+public struct Health: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var problem: String?
+}

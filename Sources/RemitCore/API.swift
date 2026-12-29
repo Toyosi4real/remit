@@ -122,6 +122,11 @@ public final class API: Sendable {
     /// Nil means "not mine": the caller serves the console's own files.
     public func handle(_ req: HTTPRequest) -> HTTPResponse? {
         let parts = req.path.split(separator: "/").map(String.init)
+        if parts == ["healthz"] {
+            // Open even when a key is set: it says nothing about the books, only whether the server is well.
+            let health = ledger.health()
+            return json(health, status: health.ok ? 200 : 503)
+        }
         guard let first = parts.first, first == "api" || first == "i" else { return nil }
         do {
             if first == "i" {

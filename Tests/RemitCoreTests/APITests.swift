@@ -137,6 +137,19 @@ import Testing
         #expect(!ETag.matches(b, a) && !ETag.matches(nil, a) && !ETag.matches("", a))
     }
 
+    @Test func theHealthCheckNoticesStalledAutomation() throws {
+        let w = try World("2026-03-20")
+        let api = API(ledger: w.ledger, key: "s3cret-key")
+        #expect(call(api, "GET", "/healthz")?.status == 200)          // open without the key, and fine before the first run
+        try w.ledger.tick()
+        #expect(w.ledger.health() == Health(ok: true, problem: nil))
+        w.go("2026-03-21")
+        let late = call(api, "GET", "/healthz")
+        #expect(late?.status == 503 && (object(late)["problem"] as? String)?.contains("last ran") == true)
+        try w.ledger.tick()
+        #expect(call(api, "GET", "/healthz")?.status == 200)
+    }
+
     @Test func theDemoReplaysCleanly() throws {
         let w = try World("2026-12-27")
         try Demo.seed(w.ledger)
