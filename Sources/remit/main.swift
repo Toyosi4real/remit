@@ -18,7 +18,7 @@ Options:
   --port   Port for the console and API (default 7900)
   --host   IPv4 address to listen on (default 127.0.0.1)
   --data   Folder for the database (default ./remit-data)
-  --key    Require this access key for the console and API
+  --key    Require this access key for the console and API (or set REMIT_KEY)
   --demo   Fill an empty database with seven months of sample history
 
 """
@@ -75,6 +75,11 @@ func run() -> Never {
         default: fail("unknown option “\(args[i])”. Run “remit help”.", code: 2)
         }
         i += 1
+    }
+
+    // A key on the command line is visible to every user of the machine in the process list.
+    if key == nil, let fromEnvironment = ProcessInfo.processInfo.environment["REMIT_KEY"], !fromEnvironment.isEmpty {
+        key = fromEnvironment
     }
 
     signal(SIGPIPE, SIG_IGN)
