@@ -63,7 +63,8 @@ import Testing
         let meta = object(call(api, "GET", "/api/meta"))
         #expect(meta["locked"] as? Bool == true && meta["business"] as? String == "")
         #expect(call(api, "GET", "/i/" + inv.token)?.status == 200)
-        #expect(call(api, "GET", "/i/" + String(inv.token.dropLast()) + "x")?.status == 404)
+        // One character out: a different last letter, whatever the real one happens to be.
+        #expect(call(api, "GET", "/i/" + String(inv.token.dropLast()) + (inv.token.hasSuffix("x") ? "y" : "x"))?.status == 404)
         #expect(call(api, "POST", "/i/" + inv.token)?.status == 404)
     }
 
