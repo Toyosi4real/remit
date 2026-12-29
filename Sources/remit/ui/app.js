@@ -37,6 +37,7 @@ const ICONS = {
   sun: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.300l1.4-1.4',
   trash: 'M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13', send: 'M21 3L10 14 M21 3l-7 18-4-7-7-4z', link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
   down: 'M12 4v12 M6 11l6 6 6-6 M4 21h16', edit: 'M4 20h4L19 9l-4-4L4 16z',
+  shield: 'M12 3l8 3v6c0 4.6-3.3 8-8 9-4.7-1-8-4.4-8-9V6z M9 12l2 2 4-4',
 };
 /** Replaces an element's children; like h(), it accepts nested arrays and skips empty values. */
 function fill(el, ...kids) {
@@ -153,7 +154,7 @@ const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {
 // ---------- shell ----------
 const NAV = [
   ['', 'Overview', 'home'], ['invoices', 'Invoices', 'doc'], ['customers', 'Customers', 'users'], ['recurring', 'Recurring', 'repeat'],
-  null, ['bank', 'Bank', 'bank'], ['reminders', 'Reminders', 'bell'], ['reports', 'Reports', 'chart'], null, ['settings', 'Settings', 'gear'],
+  null, ['bank', 'Bank', 'bank'], ['reminders', 'Reminders', 'bell'], ['reports', 'Reports', 'chart'], null, ['settings', 'Settings', 'gear'], ['admin', 'Admin', 'shield'],
 ];
 function shell(section, content) {
   const side = h('aside', { class: 'side' },
@@ -348,13 +349,26 @@ async function invoiceList(params) {
   draw();
 }
 // Downloads go through fetch so they carry the access key, then are handed to the browser as a file.
-async function download(path, name) {
-  const text = await act(() => get(path));
-  if (text == null) return;
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv' }));
+function saveAs(blob, name) {
+  const url = URL.createObjectURL(blob);
   const a = h('a', { href: url, download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function download(path, name) {
+  const text = await act(() => get(path));
+  if (text != null) saveAs(new Blob([text], { type: 'text/csv' }), name);
+}
+/** The same for a file that is not text, such as a backup: the bytes are kept exactly as sent. */
+async function downloadFile(path, name) {
+  await act(async () => {
+    let res;
+    try { res = await fetch('/api' + path, { headers: state.key ? { Authorization: 'Bearer ' + state.key } : {} }); }
+    catch { throw new ApiError('Cannot reach the server. Is remit still running?', 0); }
+    if (res.status === 401) { showGate(); throw new ApiError('An access key is required', 401); }
+    if (!res.ok) throw new ApiError(((await res.json().catch(() => null)) || {}).error || 'The download failed', res.status);
+    saveAs(await res.blob(), name);
+  });
 }
 const exportCsv = () => download('/export/invoices.csv', 'invoices.csv');
 function sheet(d, settings) {
@@ -887,31 +901,278 @@ async function reports() {
 async function settings() {
   const s = await get('/settings');
   const f = {
-    businessName: h('input', { type: 'text', value: s.businessName, maxlength: '120' }), businessEmail: h('input', { type: 'email', value: s.businessEmail }),
-    businessAddress: h('textarea', { rows: '3' }, s.businessAddress), currency: h('input', { type: 'text', value: s.currency, maxlength: '3', style: 'text-transform:uppercase' }),
-    timezone: h('input', { type: 'text', value: s.timezone, placeholder: 'Europe/London' }), numberPrefix: h('input', { type: 'text', value: s.numberPrefix, maxlength: '12' }),
-    nextNumber: h('input', { type: 'number', min: '1', value: s.nextNumber }), defaultTermsDays: h('input', { type: 'number', min: '0', max: '365', value: s.defaultTermsDays }),
+    timezone: h('input', { type: 'text', value: s.timezone, placeholder: 'Europe/London' }),
     defaultTax: h('input', { type: 'text', inputmode: 'decimal', value: String(s.defaultTaxBp / 100) }), baseUrl: h('input', { type: 'text', value: s.baseUrl }),
-    paymentInstructions: h('textarea', { rows: '3' }, s.paymentInstructions), sendReceipts: h('input', { type: 'checkbox', checked: s.sendReceipts }),
+    sendReceipts: h('input', { type: 'checkbox', checked: s.sendReceipts }),
   };
   const error = h('p', { class: 'error-text', role: 'alert' });
   shell('settings', [
-    head('Settings', 'How your invoices look and behave.'),
+    head('Settings', 'How your invoices behave.'),
     h('form', { class: 'card', style: 'max-width:760px', novalidate: true, onsubmit: async e => {
       e.preventDefault(); error.textContent = '';
       const tax = parseDecimal(f.defaultTax.value || '0', 2);
       if (tax == null) { error.textContent = 'Default tax must be a percentage, like 20'; return; }
-      const next = { ...s, businessName: f.businessName.value, businessEmail: f.businessEmail.value.trim(), businessAddress: f.businessAddress.value, currency: f.currency.value.toUpperCase(), timezone: f.timezone.value.trim(), numberPrefix: f.numberPrefix.value,
-        nextNumber: Number(f.nextNumber.value), defaultTermsDays: Number(f.defaultTermsDays.value), defaultTaxBp: tax, baseUrl: f.baseUrl.value, paymentInstructions: f.paymentInstructions.value, sendReceipts: f.sendReceipts.checked };
-      try { await api('PUT', '/settings', next); state.meta.business = next.businessName; toast('Settings saved'); settings(); } catch (err) { error.textContent = err.message; }
+      // Read again first, so the business profile saved from the Admin page is carried through, not overwritten.
+      try { await api('PUT', '/settings', { ...(await get('/settings')), timezone: f.timezone.value.trim(), defaultTaxBp: tax, baseUrl: f.baseUrl.value, sendReceipts: f.sendReceipts.checked }); toast('Settings saved'); settings(); }
+      catch (err) { if (err.status !== 401) error.textContent = err.message; }
     } }, h('div', { class: 'body stack' },
-      h('div', { class: 'row' }, field('Business name', f.businessName), field('Business email', f.businessEmail)), field('Business address', f.businessAddress),
-      h('div', { class: 'row' }, field('Default currency', f.currency), field('Time zone', f.timezone, 'decides when a day starts'), field('Default terms', f.defaultTermsDays, 'days'), field('Default tax', f.defaultTax, '%')),
-      h('div', { class: 'row' }, field('Invoice number prefix', f.numberPrefix), field('Next number', f.nextNumber, 'given to the next invoice issued')),
-      field('Public address', f.baseUrl, 'where customers reach this server; used in email links'), field('How to pay', f.paymentInstructions, 'shown on every unpaid invoice'),
+      h('div', { class: 'row' }, field('Time zone', f.timezone, 'decides when a day starts'), field('Default tax', f.defaultTax, '% on new invoice lines')),
+      field('Public address', f.baseUrl, 'where customers reach this server; used in email links'),
       h('label', { class: 'check' }, f.sendReceipts, 'Email a receipt when an invoice is paid in full'), error,
-      h('div', { style: 'display:flex;justify-content:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Save settings')))),
+      h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap' },
+        h('span', { class: 'muted small' }, 'Your business name, address, tax number and invoice numbering are in ', h('a', { href: '#/admin', style: 'text-decoration:underline' }, 'Admin'), '.'),
+        h('button', { class: 'btn primary', type: 'submit' }, 'Save settings')))),
   ]);
+}
+
+// ---------- admin ----------
+const bytes = n => n < 1024 ? `${n} bytes` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+function ago(epoch, now) {
+  const s = Math.max(0, now - epoch);
+  if (s < 60) return 'Just now';
+  if (s < 3600) return plural(Math.floor(s / 60), 'minute') + ' ago';
+  if (s < 86400) return plural(Math.floor(s / 3600), 'hour') + ' ago';
+  return plural(Math.floor(s / 86400), 'day') + ' ago';
+}
+const multiline = text => String(text || '').split('\n').flatMap((l, k) => k ? [h('br'), l] : [l]);
+const ADMIN_TABS = [['', 'Business profile'], ['audit', 'Audit log'], ['data', 'Data'], ['automation', 'Automation'], ['security', 'Security']];
+const AREAS = { invoice: 'Invoices', payment: 'Payments', reminder: 'Reminders', customer: 'Customers', settings: 'Settings', schedule: 'Recurring', bank: 'Bank', payer: 'Learned payers', backup: 'Backups' };
+const ACTORS = { console: 'Console', automation: 'Automation', customer: 'Customer', system: 'System', demo: 'Sample data', 'command line': 'Command line' };
+const ACTIONS = {
+  'invoice.created': ['Draft created', ''], 'invoice.edited': ['Draft edited', ''], 'invoice.deleted': ['Draft deleted', 'bad'], 'invoice.sent': ['Invoice issued', 'info'],
+  'invoice.viewed': ['Invoice viewed', 'info'], 'invoice.voided': ['Invoice voided', 'bad'], 'invoice.paid': ['Paid in full', 'good'], 'invoice.reopened': ['Invoice reopened', 'warn'],
+  'payment.recorded': ['Payment recorded', 'good'], 'payment.removed': ['Payment removed', 'bad'],
+  'reminder.sent': ['Reminder sent', 'warn'], 'reminder.failed': ['Reminder failed', 'bad'], 'reminder.paused': ['Reminders paused', 'warn'], 'reminder.resumed': ['Reminders resumed', 'good'],
+  'reminder.paused_all': ['All reminders paused', 'warn'], 'reminder.resumed_all': ['All reminders resumed', 'good'],
+  'reminder.rule_added': ['Rule added', ''], 'reminder.rule_edited': ['Rule edited', ''], 'reminder.rule_deleted': ['Rule deleted', 'bad'],
+  'customer.created': ['Customer added', ''], 'customer.edited': ['Customer edited', ''], 'customer.archived': ['Customer archived', 'warn'], 'customer.deleted': ['Customer deleted', 'bad'], 'customer.restored': ['Customer restored', 'good'],
+  'settings.changed': ['Settings changed', 'info'],
+  'schedule.created': ['Schedule created', ''], 'schedule.edited': ['Schedule edited', ''], 'schedule.deleted': ['Schedule deleted', 'bad'],
+  'bank.imported': ['Statement imported', 'info'], 'bank.ignored': ['Deposit set aside', ''], 'bank.restored': ['Deposit restored', ''],
+  'payer.learned': ['Payer learned', 'good'], 'payer.forgotten': ['Payer forgotten', 'warn'],
+  'backup.taken': ['Backup taken', 'good'], 'backup.deleted': ['Backup deleted', 'bad'],
+};
+const actionPill = action => h('span', { class: 'pill ' + (ACTIONS[action] || ['', ''])[1] }, (ACTIONS[action] || [action])[0]);
+/** Where an audit entry's subject can still be opened, if anywhere. */
+function auditLink(e) {
+  if (e.entityId == null) return null;
+  const onInvoice = e.entity === 'payment' || (e.entity === 'invoice' && e.action !== 'invoice.deleted') || ['reminder.sent', 'reminder.failed', 'reminder.paused', 'reminder.resumed'].includes(e.action);
+  if (onInvoice) return '#/invoices/' + e.entityId;
+  if ((e.entity === 'customer' && e.action !== 'customer.deleted') || e.entity === 'payer') return '#/customers/' + e.entityId;
+  return null;
+}
+
+async function admin(tab, params) {
+  tab = tab || '';
+  if (!ADMIN_TABS.some(t => t[0] === tab)) throw new ApiError('That page does not exist', 404);
+  const a = await get('/admin');
+  const d = a.data, auto = a.automation;
+  const reload = () => route();
+  const lastBackup = a.backups[0];
+  const rulesOn = auto.rules.filter(r => r.rule.active).length;
+  const body = h('div', { role: 'tabpanel' });
+  shell('admin', [
+    head('Admin', 'Who the invoices are from, a record of every change, and the state of the data behind them.'),
+    h('div', { class: 'grid kpis compact' },
+      h('div', { class: 'card kpi' }, h('div', { class: 'label' }, 'Database'), h('div', { class: 'value' }, bytes(d.sizeBytes)),
+        h('div', { class: 'foot' }, d.schemaVersion === d.expectedSchemaVersion ? `Schema version ${d.schemaVersion}, up to date` : `Schema version ${d.schemaVersion}; this build expects ${d.expectedSchemaVersion}`)),
+      h('div', { class: 'card kpi' }, h('div', { class: 'label' }, 'Last backup'), h('div', { class: 'value' }, lastBackup ? ago(lastBackup.createdAt, d.now) : 'Never'),
+        h('div', { class: 'foot' }, a.backupFolder ? (a.backups.length ? plural(a.backups.length, 'backup') + ' kept' : 'Take one from the Data tab') : 'This server has no data folder')),
+      h('div', { class: 'card kpi' + (auto.remindersPaused ? ' bad' : '') }, h('div', { class: 'label' }, 'Reminders'), h('div', { class: 'value' }, auto.remindersPaused ? 'On hold' : 'Sending'),
+        h('div', { class: 'foot' }, auto.remindersPaused ? `Paused ${ago(auto.pausedAt, d.now).toLowerCase()}` : `${rulesOn} of ${plural(auto.rules.length, 'rule')} on`)),
+      h('div', { class: 'card kpi' + (d.health.ok ? '' : ' bad') }, h('div', { class: 'label' }, 'Automatic runs'), h('div', { class: 'value' }, d.health.ok ? 'Running' : 'Stalled'),
+        h('div', { class: 'foot' }, d.lastRun ? `Last ran ${ago(d.lastRun, d.now).toLowerCase()}` : 'Has not run yet'))),
+    h('div', { class: 'toolbar' }, h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Admin sections' }, ADMIN_TABS.map(([k, label]) =>
+      h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { location.hash = '#/admin' + (k ? '/' + k : ''); } }, label)))),
+    body]);
+  if (tab === '') await adminProfile(body);
+  else if (tab === 'audit') await adminAudit(body, params);
+  else if (tab === 'data') adminData(body, a, reload);
+  else if (tab === 'automation') adminAutomation(body, a, reload);
+  else adminSecurity(body, a);
+}
+
+async function adminProfile(host) {
+  const p = await get('/admin/profile');
+  const f = {
+    businessName: h('input', { type: 'text', value: p.businessName, maxlength: '120', required: true }), businessEmail: h('input', { type: 'email', value: p.businessEmail, placeholder: 'accounts@example.com' }),
+    businessAddress: h('textarea', { rows: '3', maxlength: '500' }, p.businessAddress), taxNumber: h('input', { type: 'text', value: p.taxNumber, maxlength: '40', placeholder: 'VAT, GST or EIN' }),
+    paymentInstructions: h('textarea', { rows: '3', maxlength: '1000' }, p.paymentInstructions),
+    defaultTermsDays: h('input', { type: 'number', min: '0', max: '365', value: p.defaultTermsDays }), currency: h('input', { type: 'text', value: p.currency, maxlength: '3', style: 'text-transform:uppercase' }),
+    numberPrefix: h('input', { type: 'text', value: p.numberPrefix, maxlength: '12' }), nextNumber: h('input', { type: 'number', min: '1', value: p.nextNumber }),
+  };
+  const error = h('p', { class: 'error-text', role: 'alert' });
+  const preview = h('div', { class: 'sheet mini', 'aria-label': 'How an invoice will be headed' });
+  const number = () => f.numberPrefix.value.trim() + String(Math.max(1, Math.floor(Number(f.nextNumber.value)) || 1)).padStart(4, '0');
+  function draw() {
+    const terms = Math.min(365, Math.max(0, Math.floor(Number(f.defaultTermsDays.value)) || 0));
+    fill(preview,
+      h('header', {}, h('div', {}, h('div', { class: 'biz' }, f.businessName.value.trim() || 'Your business'), h('div', { class: 'addr' }, multiline(f.businessAddress.value.trim())),
+        h('div', { class: 'addr' }, f.businessEmail.value.trim()), f.taxNumber.value.trim() ? h('div', { class: 'addr tax' }, 'Tax number ' + f.taxNumber.value.trim()) : null),
+        h('div', { class: 'meta' }, h('div', { class: 'doc' }, 'Invoice'), h('div', { class: 'no' }, number()), h('span', { class: 'pill info' }, 'Due ' + day(addDays(state.meta.today, terms))))),
+      f.paymentInstructions.value.trim() ? h('section', { class: 'notes pay' }, h('h2', {}, 'How to pay'), h('p', {}, multiline(f.paymentInstructions.value.trim())), h('p', {}, 'Reference: ', h('b', {}, number()))) : null);
+  }
+  Object.values(f).forEach(el => el.addEventListener('input', draw));
+  const whole = (el, label) => { const n = Number(el.value); if (el.value.trim() === '' || !Number.isInteger(n)) throw new Error(`${label} must be a whole number`); return n; };
+  fill(host, h('div', { class: 'detail' },
+    h('form', { class: 'card', novalidate: true, onsubmit: async e => {
+      e.preventDefault(); error.textContent = '';
+      try {
+        const next = { businessName: f.businessName.value, businessEmail: f.businessEmail.value, businessAddress: f.businessAddress.value, taxNumber: f.taxNumber.value, paymentInstructions: f.paymentInstructions.value,
+          defaultTermsDays: whole(f.defaultTermsDays, 'Default terms'), currency: f.currency.value.trim().toUpperCase(), numberPrefix: f.numberPrefix.value, nextNumber: whole(f.nextNumber, 'Next number') };
+        const saved = await api('PUT', '/admin/profile', next);
+        state.meta.business = saved.businessName; toast('Business profile saved'); route();
+      } catch (err) { if (err.status !== 401) error.textContent = err.message; }
+    } }, h('div', { class: 'card-head' }, h('h2', {}, 'Business profile'), h('span', { class: 'note' }, 'Printed on every invoice and on the page a customer opens')),
+      h('div', { class: 'body stack' },
+        h('div', { class: 'row' }, field('Business name', f.businessName), field('Business email', f.businessEmail)),
+        field('Business address', f.businessAddress), field('Tax number', f.taxNumber, 'printed under your address; leave empty to print nothing'),
+        field('How to pay', f.paymentInstructions, 'shown on every unpaid invoice'),
+        h('div', { class: 'row' }, field('Default terms', f.defaultTermsDays, 'days, for new customers'), field('Default currency', f.currency, 'for new customers')),
+        h('div', { class: 'row' }, field('Invoice number prefix', f.numberPrefix), field('Next number', f.nextNumber, 'given to the next invoice issued')),
+        error, h('div', { style: 'display:flex;justify-content:flex-end' }, h('button', { class: 'btn primary', type: 'submit' }, 'Save profile')))),
+    h('div', { class: 'aside' }, h('div', {}, h('div', { class: 'muted small strong', style: 'margin:0 2px 8px' }, 'How your next invoice will be headed'), preview),
+      h('p', { class: 'muted small', style: 'margin:0 2px' }, 'Time zone, default tax, the public address and receipts are in ', h('a', { href: '#/settings', style: 'text-decoration:underline' }, 'Settings'), '.'))));
+  draw();
+}
+
+async function adminAudit(host, params) {
+  const f = { area: params.get('area') || '', who: '', from: '', to: '', q: params.get('q') || '' };
+  const limit = 25;
+  let offset = 0, seq = 0, timer;
+  const query = () => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(f)) if (v) p.set(k, v); return p; };
+  const list = h('div', { class: 'card' });
+  const area = h('select', { 'aria-label': 'Area', onchange: () => { f.area = area.value; offset = 0; load(); } });
+  const who = h('select', { 'aria-label': 'Who', onchange: () => { f.who = who.value; offset = 0; load(); } });
+  const from = h('input', { type: 'date', 'aria-label': 'From', max: state.meta.today, onchange: () => { f.from = from.value; offset = 0; load(); } });
+  const to = h('input', { type: 'date', 'aria-label': 'To', max: state.meta.today, onchange: () => { f.to = to.value; offset = 0; load(); } });
+  const search = h('input', { type: 'search', placeholder: 'Search invoice, customer or detail', 'aria-label': 'Search the audit log', value: f.q,
+    oninput: () => { clearTimeout(timer); timer = setTimeout(() => { f.q = search.value.trim(); offset = 0; load(); }, 250); } });
+  const options = (select, first, values, labels, chosen) => fill(select, h('option', { value: '' }, first),
+    [...new Set(values.concat(chosen ? [chosen] : []))].map(v => h('option', { value: v, selected: v === chosen }, labels[v] || v)));
+  function show(e) {
+    const link = auditLink(e);
+    dialog({ title: (ACTIONS[e.action] || [e.action])[0], wide: true, hint: `${stamp(e.at)} · ${ACTORS[e.actor] || e.actor}`,
+      body: [h('dl', { class: 'kv left' }, h('dt', {}, 'Reference'), h('dd', {}, e.label || '–'), h('dt', {}, 'What happened'), h('dd', {}, e.summary),
+        e.before ? [h('dt', {}, 'Before'), h('dd', {}, e.before)] : null, e.after ? [h('dt', {}, 'After'), h('dd', {}, e.after)] : null,
+        h('dt', {}, 'Action'), h('dd', { class: 'mono' }, e.action), h('dt', {}, 'Entry'), h('dd', {}, '#' + e.id)),
+        link ? h('a', { class: 'btn sm', href: link, style: 'width:fit-content', onclick: ev => ev.target.closest('dialog').close() }, e.entity === 'customer' || e.entity === 'payer' ? 'Open the customer' : 'Open the invoice') : null] });
+  }
+  async function load() {
+    const mine = ++seq;
+    const p = query(); p.set('offset', offset); p.set('limit', limit);
+    const page = await act(() => get('/admin/audit?' + p));
+    if (!page || mine !== seq) return;
+    options(area, 'All areas', page.entities, AREAS, f.area);
+    options(who, 'Anyone', page.actors, ACTORS, f.who);
+    const filtered = Object.values(f).some(Boolean);
+    fill(list, page.entries.length ? [h('div', { class: 'table-wrap' }, h('table', { class: 'table audit' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'When and who'), h('th', {}, 'What'), h('th', {}, 'Details'), h('th', { class: 'hide-sm' }, 'Before and after'))),
+      h('tbody', {}, page.entries.map(e => h('tr', { class: 'link', tabindex: '0', onclick: () => show(e), onkeydown: ev => { if (ev.key === 'Enter') show(e); } },
+        h('td', { class: 'when' }, stamp(e.at), h('div', { class: 'muted small' }, ACTORS[e.actor] || e.actor)), h('td', {}, actionPill(e.action)),
+        h('td', { class: 'what' }, h('div', { class: 'strong' }, e.label || '–'), h('div', { class: 'muted small' }, e.summary)),
+        h('td', { class: 'hide-sm diff' }, e.before || e.after ? [e.before ? h('div', { class: 'was' }, e.before) : null, e.after ? h('div', { class: 'now' }, e.after) : null] : '–'))))),
+      h('div', { class: 'pager' }, h('span', {}, `${offset + 1} to ${offset + page.entries.length} of ${page.total.toLocaleString('en')}`),
+        h('div', {}, h('button', { class: 'btn sm', disabled: offset === 0, onclick: () => { offset = Math.max(0, offset - limit); load(); } }, 'Newer'),
+          h('button', { class: 'btn sm', disabled: offset + page.entries.length >= page.total, onclick: () => { offset += limit; load(); } }, 'Older'))))]
+      : h('div', { class: 'empty' }, h('b', {}, filtered ? 'No entries match' : 'Nothing has been recorded yet'), filtered ? 'Try a wider date range or another filter.' : 'Changes appear here as they are made.'));
+  }
+  fill(host,
+    h('div', { class: 'filters' }, field('Area', area), field('Who', who), field('From', from), field('To', to), h('label', { class: 'field wide' }, h('span', {}, 'Search'), search),
+      h('button', { class: 'btn', onclick: () => download('/export/audit.csv?' + query(), `audit-log-${state.meta.today}.csv`) }, icon('down'), 'Export CSV')),
+    list);
+  options(area, 'All areas', [], AREAS, f.area);
+  options(who, 'Anyone', [], ACTORS, f.who);
+  await load();
+}
+
+function adminData(host, a, reload) {
+  const d = a.data;
+  const result = h('div', { class: 'muted small', role: 'status' }, 'Reads every page of the file and confirms the indexes and links between records agree.');
+  const check = h('button', { class: 'btn', onclick: async () => {
+    check.disabled = true;
+    const r = await act(() => api('POST', '/admin/integrity'));
+    check.disabled = false;
+    if (!r) return;
+    fill(result, h('span', { class: 'pill ' + (r.ok ? 'good' : 'bad') }, r.ok ? 'No problems found' : plural(r.problems.length, 'problem') + ' found'), ` Checked ${stamp(r.checkedAt)}`,
+      r.ok ? null : h('pre', { class: 'msg', style: 'margin-top:10px' }, r.problems.join('\n')));
+  } }, 'Check integrity');
+  const backup = h('button', { class: 'btn primary', disabled: !a.backupFolder, onclick: async () => {
+    backup.disabled = true;
+    const b = await act(() => api('POST', '/admin/backups'));
+    backup.disabled = false;
+    if (b) { toast(`Backup taken: ${b.name} (${bytes(b.sizeBytes)})`); reload(); }
+  } }, icon('down'), 'Back up now');
+  fill(host, h('div', { class: 'grid two even' },
+    h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Database'), h('span', { class: 'pill ' + (d.health.ok ? 'good' : 'bad') }, d.health.ok ? 'Healthy' : 'Needs attention')),
+      h('div', { class: 'body' }, d.health.ok ? null : h('p', { class: 'error-text', style: 'margin-bottom:12px' }, d.health.problem),
+        h('dl', { class: 'kv' }, h('dt', {}, 'Size'), h('dd', {}, bytes(d.sizeBytes)),
+          h('dt', {}, 'Schema version'), h('dd', {}, d.schemaVersion === d.expectedSchemaVersion ? `${d.schemaVersion}, up to date` : `${d.schemaVersion} (expected ${d.expectedSchemaVersion})`),
+          h('dt', {}, 'SQLite'), h('dd', {}, d.sqliteVersion),
+          h('dt', {}, 'Last automatic run'), h('dd', {}, d.lastRun ? `${stamp(d.lastRun)} · ${ago(d.lastRun, d.now).toLowerCase()}` : 'Not yet'),
+          h('dt', {}, 'Data folder'), h('dd', { class: 'mono' }, a.backupFolder ? a.backupFolder.replace(/\/backups$/, '') : 'None')),
+        h('div', { class: 'integrity' }, check, result))),
+    h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'What is stored'), h('span', { class: 'note' }, d.counts.reduce((t, c) => t + c.rows, 0).toLocaleString('en') + ' rows')),
+      h('div', { class: 'table-wrap', style: 'margin-top:8px' }, h('table', { class: 'table' },
+        h('tbody', {}, d.counts.map(c => h('tr', {}, h('td', {}, c.name), h('td', { class: 'num strong' }, c.rows.toLocaleString('en'))))))))),
+  h('div', { class: 'card' }, h('div', { class: 'card-head wrap' }, h('div', {}, h('h2', {}, 'Backups'),
+      h('p', { class: 'note', style: 'margin-top:2px' }, a.backupFolder ? ['A complete copy of the books, safe to take while the server runs. Kept in ', h('span', { class: 'mono' }, a.backupFolder)] : 'This server was started without a data folder, so it has nowhere to keep backups.')), backup),
+    a.backups.length ? h('div', { class: 'table-wrap', style: 'margin-top:10px' }, h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'File'), h('th', {}, 'Taken'), h('th', { class: 'num' }, 'Size'), h('th'))),
+      h('tbody', {}, a.backups.map(b => h('tr', {}, h('td', { class: 'mono', style: 'white-space:nowrap' }, b.name), h('td', { style: 'white-space:nowrap' }, stamp(b.createdAt), h('div', { class: 'muted small' }, ago(b.createdAt, d.now).toLowerCase())),
+        h('td', { class: 'num' }, bytes(b.sizeBytes)),
+        h('td', { class: 'num' }, h('button', { class: 'icon-btn', 'aria-label': `Download ${b.name}`, title: 'Download', onclick: () => downloadFile('/admin/backups/' + b.name, b.name) }, icon('down')),
+          h('button', { class: 'icon-btn', 'aria-label': `Delete ${b.name}`, title: 'Delete', onclick: () => confirmDialog('Delete this backup?', `${b.name} is removed from the backups folder for good. The books themselves are not touched.`, 'Delete backup',
+            async () => { await api('DELETE', '/admin/backups/' + b.name); toast('Backup deleted'); reload(); }) }, icon('trash'))))))))
+      : h('div', { class: 'empty' }, h('b', {}, 'No backups yet'), a.backupFolder ? 'Take one before an upgrade, or on a schedule that suits you.' : '')));
+}
+
+function adminAutomation(host, a, reload) {
+  const auto = a.automation, d = a.data;
+  const when = n => n === 0 ? ['On the due date', ''] : n < 0 ? [`${plural(-n, 'day')} before`, 'it is due'] : [`${plural(n, 'day')} after`, 'the due date'];
+  const pause = () => dialog({ title: 'Pause every reminder?', submit: 'Pause all reminders',
+    body: h('p', {}, 'No reminder will be sent for any invoice until you resume. Invoices stay overdue in your reports and recurring invoices are still created. When you resume, each invoice gets its latest reminder, not the ones it missed.'),
+    onSubmit: async () => { await api('POST', '/admin/reminders/pause'); toast('Every reminder is on hold'); reload(); } });
+  fill(host,
+    h('div', { class: 'card switch' + (auto.remindersPaused ? ' off' : ''), style: 'margin-bottom:16px' },
+      h('div', {}, h('div', { class: 'state' }, auto.remindersPaused ? 'Every reminder is on hold' : 'Reminders are being sent'),
+        h('p', { class: 'muted' }, auto.remindersPaused ? `Paused ${stamp(auto.pausedAt)}. Nothing is chased until you resume.`
+          : `${plural(auto.unpaidInvoices, 'unpaid invoice')} covered` + (auto.heldInvoices ? `, ${auto.heldInvoices} with ${auto.heldInvoices === 1 ? 'its' : 'their'} own pause until a promised date.` : '.'))),
+      auto.remindersPaused
+        ? h('button', { class: 'btn primary', onclick: async () => { if (await act(() => api('POST', '/admin/reminders/resume'), 'Reminders are being sent again')) reload(); } }, 'Resume reminders')
+        : h('button', { class: 'btn', onclick: pause }, 'Pause all reminders')),
+    h('div', { class: 'grid two' },
+      h('div', { class: 'card rail' }, h('div', { class: 'card-head', style: 'padding-bottom:12px' }, h('h2', {}, 'Reminder rules'), h('a', { class: 'note', href: '#/reminders', style: 'text-decoration:underline' }, 'Edit rules')),
+        auto.rules.length ? auto.rules.map(r => h('div', { class: 'rule' + (r.rule.active && !auto.remindersPaused ? '' : ' off') },
+          h('div', { class: 'when' }, when(r.rule.offsetDays)[0], h('small', {}, when(r.rule.offsetDays)[1])),
+          h('div', { style: 'min-width:0' }, h('div', { class: 'strong', style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, r.rule.subject),
+            h('div', { class: 'muted small' }, `${plural(r.sent, 'message')} sent` + (r.failed ? `, ${r.failed} failed` : '') + (r.lastSentAt ? ` · last ${ago(r.lastSentAt, d.now).toLowerCase()}` : ''))),
+          h('span', { class: 'pill plain ' + (!r.rule.active ? '' : auto.remindersPaused ? 'warn' : 'good') }, !r.rule.active ? 'Off' : auto.remindersPaused ? 'On hold' : 'On')))
+          : h('div', { class: 'empty' }, h('b', {}, 'No reminder rules'), 'Late invoices are not chased until you add one.')),
+      h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Automatic runs'), h('span', { class: 'pill ' + (auto.health.ok ? 'good' : 'bad') }, auto.health.ok ? 'Running' : 'Stalled')),
+        h('div', { class: 'body' }, auto.health.ok ? null : h('p', { class: 'error-text', style: 'margin-bottom:12px' }, auto.health.problem),
+          h('dl', { class: 'kv' }, h('dt', {}, 'Last run'), h('dd', {}, auto.lastRun ? `${stamp(auto.lastRun)} · ${ago(auto.lastRun, d.now).toLowerCase()}` : 'Not yet'),
+            h('dt', {}, 'Runs'), h('dd', {}, 'Every minute'),
+            h('dt', {}, 'Recurring schedules'), h('dd', {}, `${auto.activeSchedules} active`),
+            h('dt', {}, 'Next recurring invoice'), h('dd', {}, auto.nextScheduledInvoice ? `${day(auto.nextScheduledInvoice)} · ${relative(auto.nextScheduledInvoice)}` : 'None scheduled'),
+            h('dt', {}, 'Email'), h('dd', {}, a.security.emailSimulated ? 'Simulated: recorded, never sent' : 'Delivered by the configured mailer')),
+          h('button', { class: 'btn', style: 'margin-top:14px', onclick: async () => { const r = await act(() => api('POST', '/tick')); if (r) { toast(`${plural(r.remindersSent, 'reminder')} sent, ${plural(r.invoicesGenerated, 'recurring invoice')} created`); reload(); } } }, 'Run now')))));
+}
+
+function adminSecurity(host, a) {
+  const s = a.security;
+  const row = (title, text, tone, label, extra) => h('div', {}, h('div', {}, h('b', {}, title), h('p', {}, text)), h('span', { class: 'pill ' + tone }, label), extra || null);
+  fill(host, h('div', { class: 'card checks' },
+    row('Access key', s.accessKey ? 'The console and the API ask for a key. It is never shown here; to change it, restart the server with a new REMIT_KEY.'
+      : 'Anyone who can reach this address can read and change the books. Start the server with REMIT_KEY set to require a key.', s.accessKey ? 'good' : s.loopbackOnly ? 'warn' : 'bad', s.accessKey ? 'Required' : 'Not set'),
+    row('Listening on', s.loopbackOnly ? 'Only programs on this machine can connect. Put a TLS proxy in front before opening it to anyone else.'
+      : 'Reachable from other machines. Remit speaks plain HTTP, so it should sit behind a TLS proxy.', s.loopbackOnly ? 'good' : 'warn', `${s.host}:${s.port}`),
+    row('Host name check', s.loopbackOnly ? 'Requests addressed to any other host name are refused, so a page on another site cannot reach the books through your browser.'
+      : 'Off, because the server is reached by whatever name its proxy uses.', s.loopbackOnly ? 'good' : '', s.loopbackOnly ? 'On' : 'Off'),
+    row('Content security policy', 'Pages may load only this server\'s own files and run no inline script.', 'good', 'On', h('code', { class: 'policy' }, s.contentPolicy)),
+    row('Customer invoice links', 'Each invoice has its own unguessable link. Links stay open without the key so customers can read what they owe.', 'info', 'Open by design'),
+    row('Request log', s.requestLog ? 'One line per request is printed, with invoice link tokens left out.' : 'Off. Start the server with --log to print one line per request.', s.requestLog ? 'good' : '', s.requestLog ? 'On' : 'Off'),
+    row('Email', s.emailSimulated ? 'Simulated: every message is recorded in the outbox and nothing leaves this machine.' : 'Messages are handed to the configured mailer.', 'info', s.emailSimulated ? 'Simulated' : 'Live')));
 }
 
 // ---------- router ----------
@@ -938,6 +1199,7 @@ async function route() {
     else if (a === 'reminders') await reminders();
     else if (a === 'reports') await reports();
     else if (a === 'settings') await settings();
+    else if (a === 'admin' && !c) await admin(b, params);
     else throw new ApiError('That page does not exist', 404);
     document.title = (document.querySelector('.head h1')?.textContent || 'Remit') + ' · Remit';
   } catch (e) {

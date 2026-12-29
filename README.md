@@ -13,6 +13,7 @@ It is one self-contained program written in Swift: the ledger, the HTTP server a
 - **Reminders.** Rules set by days before or after the due date. When a customer promises a date, pause that invoice's reminders until then. A paid invoice is never chased, and a server that was off for a week sends one message per invoice when it comes back, not four.
 - **Bank matching.** Import a CSV statement and Remit pairs each deposit with the invoices it pays. Certain matches are recorded on their own; the rest wait in a review queue with a score and the reason for it.
 - **Audit log.** Every change that matters is written down with who made it, when, and what it was before and after: an invoice issued, a payment recorded or removed, a reminder sent, a customer or a setting edited. The line is saved in the same transaction as the change, so the log and the books cannot disagree.
+- **Admin.** One page for running the thing: the business profile with a live preview of the invoice heading, the audit log with filters, paging and CSV export, the size and contents of the database with an integrity check and one-click backups, a switch that holds every reminder at once, and a plain statement of how the server is secured.
 - **Reports.** Aged receivables, billed against collected by month, days sales outstanding, and a cash forecast that shifts each invoice by how late that customer usually pays.
 
 | | |
@@ -43,6 +44,8 @@ remit version
 `remit backup --out books.sqlite` writes a consistent copy of the database to one file, and is safe to run while the server is up. The same copy can be taken from the running server, which keeps them in a `backups` folder inside the data folder, each named for the moment it was taken. To restore, stop the server and put a copy in the data folder as `remit.sqlite`.
 
 `--key` requires an access key for the console and the API; set `REMIT_KEY` instead to keep it out of the process list. Customer invoice links stay open so customers can read what they owe. Remit listens on 127.0.0.1 unless told otherwise, and refuses any other address without a key; put it behind a TLS proxy before exposing it.
+
+The Admin page says whether a key is set (never what it is), which address the server is listening on and the content security policy its pages are served under.
 
 Email is simulated: every message is recorded in the outbox on the Reminders page and nothing leaves the machine. Sending for real means supplying one type that conforms to the `Mailer` protocol.
 
