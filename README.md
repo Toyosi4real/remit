@@ -38,7 +38,7 @@ remit serve [--port 7900] [--host 127.0.0.1] [--data ./remit-data] [--key SECRET
 remit version
 ```
 
-`--key` requires an access key for the console and the API; set `REMIT_KEY` instead to keep it out of the process list. Customer invoice links stay open so customers can read what they owe. Remit listens on 127.0.0.1 unless told otherwise; put it behind a TLS proxy before exposing it.
+`--key` requires an access key for the console and the API; set `REMIT_KEY` instead to keep it out of the process list. Customer invoice links stay open so customers can read what they owe. Remit listens on 127.0.0.1 unless told otherwise, and refuses any other address without a key; put it behind a TLS proxy before exposing it.
 
 Email is simulated: every message is recorded in the outbox on the Reminders page and nothing leaves the machine. Sending for real means supplying one type that conforms to the `Mailer` protocol.
 

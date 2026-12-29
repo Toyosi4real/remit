@@ -82,6 +82,11 @@ func run() -> Never {
         key = fromEnvironment
     }
 
+    // Anyone who can reach the port can read every invoice, so an open address needs a key.
+    if !HostGuard.isLoopback(host), key == nil {
+        fail("refusing to listen on \(host) without an access key: pass --key or set REMIT_KEY", code: 2)
+    }
+
     signal(SIGPIPE, SIG_IGN)
 
     do {
