@@ -414,12 +414,12 @@ import Testing
             let d = try old.createInvoice(.init(customerId: c.id, lines: [LineInput(description: "Work", qtyMilli: 1000, unitMinor: 5_000, taxBp: 0)]))
             number = try old.sendInvoice(d.invoice.id).invoice.number
             // Put the file back to how version 1 left it.
-            try old.db.exec("ALTER TABLE invoices DROP COLUMN po_number; ALTER TABLE invoices DROP COLUMN remind_after; PRAGMA user_version = 1")
+            try old.db.exec("ALTER TABLE invoices DROP COLUMN po_number; ALTER TABLE invoices DROP COLUMN remind_after; DROP TABLE payer_aliases; PRAGMA user_version = 1")
         }
         let upgraded = try Ledger(path: path)
         let inv = try upgraded.invoices()[0]
         #expect(inv.number == number && inv.poNumber == "" && inv.remindersPausedUntil == nil && inv.total == 5_000)
-        #expect(try upgraded.db.scalar("PRAGMA user_version") == 3)
+        #expect(try upgraded.db.scalar("PRAGMA user_version") == 4 && (try upgraded.learnedPayers()).isEmpty)
     }
 }
 

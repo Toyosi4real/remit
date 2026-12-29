@@ -235,6 +235,75 @@ import Testing
     }
 }
 
+@Suite struct LearnedPayerTests {
+    @Test func aPayerKeyIgnoresReferencesAndBankJargon() {
+        #expect(Matcher.payerKey("FASTER PAYMENT M HARGREAVES CONSULTING 2026-03-12 REF 88123") == "HARGREAVES CONSULTING")
+        #expect(Matcher.payerKey("BACS M HARGREAVES CONSULTING INV-0042") == "HARGREAVES CONSULTING")
+        #expect(Matcher.payerKey("hargreaves consulting ltd") == "HARGREAVES CONSULTING")
+        #expect(Matcher.payerKey("FPI 123456 J S") == "")                      // initials identify nobody
+        #expect(Matcher.payerKey("TRANSFER 20260312") == "")
+    }
+
+    @Test func aManualMatchTeachesTheNextImport() throws {
+        let w = try World("2026-03-20")
+        let acme = try w.customer("Acme Ltd")
+        let first = try w.issued(acme, 5_000), second = try w.issued(acme, 7_300)
+        try w.issued(try w.customer("Other Co"), 7_300)                         // same amount: the payer has to decide it
+        // The parent company pays Acme's bills under its own name.
+        _ = try w.ledger.importStatement(name: "a", csv: "date,description,amount\n2026-03-12,FASTER PAYMENT NORTHWIND HOLDINGS REF 771,50.00\n")
+        let line = try w.ledger.bankLines()[0]
+        #expect(line.suggestion?.score == 70 && line.suggestion?.auto == false)
+        _ = try w.ledger.applyBankLine(line.id, [.init(invoiceId: first.id, amount: 5_000)])
+        #expect(try w.ledger.learnedPayers().map(\.payer) == ["NORTHWIND"])
+        #expect(try w.ledger.learnedPayers()[0].customerName == "Acme Ltd")
+
+        let next = try w.ledger.importStatement(name: "b", csv: "date,description,amount\n2026-03-19,FASTER PAYMENT NORTHWIND HOLDINGS REF 802,73.00\n")
+        #expect(next.autoMatched == 1)                                          // placed on Acme, not on Other Co
+        #expect(try w.reload(second).state == "paid")
+        let matched = try w.ledger.bankLines(state: "matched").first { $0.amount == 7_300 }
+        #expect(matched?.payments.first?.customerName == "Acme Ltd")
+    }
+
+    @Test func whatIsAndIsNotLearned() throws {
+        let w = try World("2026-03-20")
+        let acme = try w.customer("Acme Ltd"), other = try w.customer("Other Co")
+        let a = try w.issued(acme, 5_000), b = try w.issued(other, 2_000), c = try w.issued(acme, 900)
+        _ = try w.ledger.importStatement(name: "a", csv: """
+            date,description,amount
+            2026-03-12,ACME LTD PAYMENT,50.00
+            2026-03-13,GLOBEX TREASURY,29.00
+            2026-03-14,FPI 993,9.00
+            """)
+        // The first line names the customer and matches on its own: the matcher's own work teaches nothing.
+        #expect(try w.reload(a).state == "paid" && (try w.ledger.learnedPayers()).isEmpty)
+        let lines = try w.ledger.bankLines(state: "review")
+        let globex = lines.first { $0.description == "GLOBEX TREASURY" }!, bare = lines.first { $0.description == "FPI 993" }!
+        // One deposit shared by two customers says nothing about who the payer is.
+        _ = try w.ledger.applyBankLine(globex.id, [.init(invoiceId: b.id, amount: 2_000), .init(invoiceId: c.id, amount: 900)])
+        #expect(try w.ledger.learnedPayers().isEmpty)
+        try w.ledger.deletePayment(try w.ledger.bankLine(globex.id).payments.first { $0.invoiceId == c.id }!.id)
+        _ = try w.ledger.applyBankLine(bare.id, [.init(invoiceId: c.id, amount: 900)])       // no payer in the description
+        #expect(try w.ledger.learnedPayers().isEmpty)
+    }
+
+    @Test func aLaterDecisionReplacesAnEarlierOneAndCanBeForgotten() throws {
+        let w = try World("2026-03-20")
+        let acme = try w.customer("Acme Ltd"), other = try w.customer("Other Co")
+        let a = try w.issued(acme, 1_000), b = try w.issued(other, 2_000)
+        _ = try w.ledger.importStatement(name: "a", csv: "date,description,amount\n2026-03-12,NORTHWIND HOLDINGS,10.00\n2026-03-13,NORTHWIND HOLDINGS,20.00\n", currency: "USD")
+        let lines = try w.ledger.bankLines().sorted { $0.amount < $1.amount }
+        _ = try w.ledger.applyBankLine(lines[0].id, [.init(invoiceId: a.id, amount: 1_000)])
+        _ = try w.ledger.applyBankLine(lines[1].id, [.init(invoiceId: b.id, amount: 2_000)])
+        let learned = try w.ledger.learnedPayers()
+        #expect(learned.count == 1 && learned[0].customerName == "Other Co" && learned[0].uses == 1)
+        let api = API(ledger: w.ledger)
+        #expect(api.handle(HTTPRequest(method: "GET", path: "/api/bank/payers"))?.text.contains("NORTHWIND") == true)
+        #expect(api.handle(HTTPRequest(method: "DELETE", path: "/api/bank/payers/\(learned[0].id)"))?.status == 200)
+        #expect(api.handle(HTTPRequest(method: "DELETE", path: "/api/bank/payers/\(learned[0].id)"))?.status == 404)
+        #expect(try w.ledger.learnedPayers().isEmpty)
+    }
+}
+
 @Suite struct ReportTests {
     @Test func agingPutsEachInvoiceInOneColumn() throws {
         let w = try World("2026-06-01")

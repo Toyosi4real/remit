@@ -231,6 +231,10 @@ public final class API: Sendable {
         case ("POST", 1, "tick"): return json(try ledger.tick())
 
         case ("GET", 1, "bank"): return json(try ledger.bankLines(state: req.query["state"]))
+        case ("GET", 2, "bank") where r[1] == "payers": return json(try ledger.learnedPayers())
+        case ("DELETE", 3, "bank") where r[1] == "payers":
+            try ledger.forgetPayer(try id(r[2]))
+            return json(Done())
         case ("POST", 2, "bank") where r[1] == "import":
             let input = try decode(ImportInput.self, req)
             return json(try ledger.importStatement(name: input.name ?? "statement.csv", csv: input.csv, currency: input.currency,

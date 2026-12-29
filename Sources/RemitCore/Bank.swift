@@ -94,6 +94,16 @@ public struct ImportResult: Codable, Equatable, Sendable {
     public var errors: [String] = []
 }
 
+public struct LearnedPayer: Codable, Equatable, Sendable {
+    public var id: Int64
+    /// The payer as the bank writes them, with references and bank jargon removed.
+    public var payer: String
+    public var customerId: Int64
+    public var customerName: String
+    public var uses: Int64
+    public var learnedAt: Int64
+}
+
 public struct OpenInvoice: Equatable, Sendable {
     public var id: Int64
     public var number: String
@@ -114,6 +124,20 @@ public enum Matcher {
 
     static func tokens(_ s: String) -> [String] {
         s.uppercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    }
+
+    /// Words a bank adds to a line that say nothing about who paid.
+    static let bankWords: Set<String> = ["FASTER", "PAYMENTS", "CREDIT", "DEPOSIT", "TFR", "FPI", "BGC", "SEPA", "DIRECT", "ONLINE",
+                                         "BANK", "BANKING", "RECEIVED", "INCOMING", "GIRO", "CHAPS", "SWIFT", "INV", "PART", "FULL", "BALANCE"]
+
+    /// What is left of a bank line when references, dates and bank jargon are taken away: the payer, as that
+    /// bank writes them. Two lines from the same payer give the same key even when the reference differs.
+    public static func payerKey(_ description: String) -> String {
+        let words = tokens(description).filter { word in
+            word.count >= 2 && !word.contains(where: \.isNumber) && !noise.contains(word) && !bankWords.contains(word)
+        }
+        guard words.contains(where: { $0.count >= 4 }) else { return "" }      // initials alone identify nobody
+        return words.joined(separator: " ")
     }
 
     static func squash(_ s: String) -> String { String(s.uppercased().filter { $0.isLetter || $0.isNumber }) }
@@ -158,7 +182,8 @@ public enum Matcher {
         return Double(hits) / Double(words.count)
     }
 
-    public static func suggest(amount: Int64, description: String, open: [OpenInvoice]) -> Suggestion? {
+    /// `knownPayer` is the customer a person has matched this payer to before, if any.
+    public static func suggest(amount: Int64, description: String, open: [OpenInvoice], knownPayer: Int64? = nil) -> Suggestion? {
         guard amount > 0, !open.isEmpty else { return nil }
         var candidates: [Suggestion] = []
         func alloc(_ inv: OpenInvoice, _ amount: Int64) -> Allocation {
@@ -170,7 +195,15 @@ public enum Matcher {
         }
         let byDue = open.sorted { $0.dueDay != $1.dueDay ? $0.dueDay < $1.dueDay : $0.id < $1.id }
         let strength = Dictionary(uniqueKeysWithValues: byDue.map { ($0.id, referenceStrength(number: $0.number, description: description)) })
-        let names = Dictionary(byDue.map { ($0.customerId, nameScore(name: $0.customerName, description: description)) }, uniquingKeysWith: { a, _ in a })
+        var names = Dictionary(byDue.map { ($0.customerId, nameScore(name: $0.customerName, description: description)) }, uniquingKeysWith: { a, _ in a })
+        var learned: Int64?
+        if let knownPayer, let score = names[knownPayer], score < 0.5 {
+            names[knownPayer] = 1
+            learned = knownPayer
+        }
+        func who(_ inv: OpenInvoice) -> String {
+            inv.customerId == learned ? "you matched this payer to \(inv.customerName) before" : "payer name matches \(inv.customerName)"
+        }
 
         // 1. The description quotes invoice numbers.
         let quoted = byDue.filter { strength[$0.id] == 2 }
@@ -201,7 +234,7 @@ public enum Matcher {
             } else if (names[inv.customerId] ?? 0) >= 0.5 {
                 let rivals = exact.filter { (names[$0.customerId] ?? 0) >= 0.5 }.count
                 add([alloc(inv, amount)], rivals == 1 ? 92 : 75,
-                    ["payer name matches \(inv.customerName)", rivals == 1 ? "amount matches exactly" : "amount matches \(rivals) invoices; the oldest is suggested"])
+                    [who(inv), rivals == 1 ? "amount matches exactly" : "amount matches \(rivals) invoices; the oldest is suggested"])
             } else {
                 add([alloc(inv, amount)], exact.count == 1 ? 70 : 45,
                     [exact.count == 1 ? "the only unpaid invoice for this amount" : "one of \(exact.count) unpaid invoices for this amount"])
@@ -211,20 +244,20 @@ public enum Matcher {
         // 3. The payer is recognised and the amount covers several of their invoices.
         let groups = Dictionary(grouping: byDue.filter { (names[$0.customerId] ?? 0) >= 0.5 }, by: \.customerId)
         for (_, invoices) in groups.sorted(by: { $0.key < $1.key }) {
-            let name = invoices[0].customerName
+            let name = who(invoices[0])
             let owed = invoices.reduce(Int64(0)) { $0 + $1.balance }
             if invoices.count >= 2, owed == amount {
-                add(invoices.map { alloc($0, $0.balance) }, 93, ["payer name matches \(name)", "amount pays all \(invoices.count) of their unpaid invoices"])
+                add(invoices.map { alloc($0, $0.balance) }, 93, [name, "amount pays all \(invoices.count) of their unpaid invoices"])
             } else if invoices.count >= 3, invoices.count <= 16, amount < owed {
                 let sets = subsets(of: invoices, summingTo: amount, limit: 3)
                 if let first = sets.first {
                     add(first.map { alloc($0, $0.balance) }, sets.count == 1 ? 88 : 65,
-                        ["payer name matches \(name)", sets.count == 1 ? "amount pays exactly \(first.count) of their invoices" : "amount fits more than one set of their invoices"])
+                        [name, sets.count == 1 ? "amount pays exactly \(first.count) of their invoices" : "amount fits more than one set of their invoices"])
                 }
             }
             if !exact.contains(where: { $0.customerId == invoices[0].customerId }), quoted.isEmpty {
                 let oldest = invoices[0]
-                add([alloc(oldest, min(amount, oldest.balance))], 40, ["payer name matches \(name)", "amount matches no invoice; the oldest is suggested"])
+                add([alloc(oldest, min(amount, oldest.balance))], 40, [name, "amount matches no invoice; the oldest is suggested"])
             }
         }
 
@@ -375,7 +408,9 @@ extension Ledger {
         if !ignored, remaining > 0 {
             let currency = r.text("currency")
             if open[currency] == nil { open[currency] = try openInvoices(currency: currency) }
-            suggestion = Matcher.suggest(amount: remaining, description: r.text("description"), open: open[currency]!)
+            let key = Matcher.payerKey(r.text("description"))
+            let known = key.isEmpty ? nil : try db.one("SELECT customer_id FROM payer_aliases WHERE key = ?", [.text(key)])?.int("customer_id")
+            suggestion = Matcher.suggest(amount: remaining, description: r.text("description"), open: open[currency]!, knownPayer: known)
         }
         return BankLine(id: r.int("id"), day: r.day("day"), amount: r.int("amount"), currency: r.text("currency"),
                         description: r.text("description"), state: state, allocated: allocated, remaining: remaining,
@@ -406,7 +441,7 @@ extension Ledger {
 
     /// Records a deposit against one or more invoices. All of the allocations succeed or none do.
     @discardableResult
-    public func applyBankLine(_ id: Int64, _ allocations: [AllocationInput]) throws -> BankLine {
+    public func applyBankLine(_ id: Int64, _ allocations: [AllocationInput], learn: Bool = true) throws -> BankLine {
         try write {
             let line = try bankLine(id)
             guard line.state != "ignored" else { throw RemitError.conflict("this line is ignored; restore it first") }
@@ -424,6 +459,7 @@ extension Ledger {
                 try recordPayment(a.invoiceId, PaymentInput(amount: a.amount, day: min(line.day, today), method: "bank transfer",
                                                            reference: String(line.description.prefix(200))), bankLineId: id)
             }
+            if learn { try learnPayer(line.description, invoices: allocations.map(\.invoiceId)) }
             return try bankLine(id)
         }
     }
@@ -438,6 +474,38 @@ extension Ledger {
         }
     }
 
+    /// Remembers which customer a payer is, when a person placed a deposit whose description did not name them.
+    private func learnPayer(_ description: String, invoices: [Int64]) throws {
+        let key = Matcher.payerKey(description)
+        guard !key.isEmpty, key.count <= 120 else { return }
+        var customers = Set<Int64>()
+        for id in invoices { customers.insert(try invoiceRow(id).int("customer_id")) }
+        guard customers.count == 1, let customerId = customers.first else { return }     // a deposit shared by two customers teaches nothing
+        guard Matcher.nameScore(name: try customer(customerId).name, description: description) < 0.5 else { return }
+        try db.run("""
+            INSERT INTO payer_aliases(key, customer_id, uses, learned_at) VALUES(?, ?, 1, ?)
+            ON CONFLICT(key) DO UPDATE SET uses = CASE WHEN customer_id = excluded.customer_id THEN uses + 1 ELSE 1 END,
+              customer_id = excluded.customer_id, learned_at = excluded.learned_at
+            """, [.text(key), .int(customerId), .int(now)])
+    }
+
+    public func learnedPayers() throws -> [LearnedPayer] {
+        try locked {
+            try db.query("""
+                SELECT a.id, a.key, a.customer_id, a.uses, a.learned_at, c.name FROM payer_aliases a
+                JOIN customers c ON c.id = a.customer_id ORDER BY c.name, a.key
+                """).map { LearnedPayer(id: $0.int("id"), payer: $0.text("key"), customerId: $0.int("customer_id"),
+                                        customerName: $0.text("name"), uses: $0.int("uses"), learnedAt: $0.int("learned_at")) }
+        }
+    }
+
+    public func forgetPayer(_ id: Int64) throws {
+        try write {
+            guard try db.scalar("SELECT COUNT(*) FROM payer_aliases WHERE id = ?", [.int(id)]) == 1 else { throw RemitError.notFound("not found") }
+            try db.run("DELETE FROM payer_aliases WHERE id = ?", [.int(id)])
+        }
+    }
+
     /// Applies every suggestion that is certain enough. Balances change as each one lands, so the next
     /// deposit is judged against what is still owed, not against a stale list.
     @discardableResult
@@ -447,7 +515,8 @@ extension Ledger {
             for row in try db.query("SELECT id FROM bank_lines WHERE ignored = 0 ORDER BY day, id") {
                 let line = try bankLine(row.int("id"))
                 guard line.remaining > 0, let s = line.suggestion, s.auto else { continue }
-                try applyBankLine(line.id, s.allocations.map { AllocationInput(invoiceId: $0.invoiceId, amount: $0.amount) })
+                // Only a person's decision teaches the matcher; its own guesses must not reinforce themselves.
+                try applyBankLine(line.id, s.allocations.map { AllocationInput(invoiceId: $0.invoiceId, amount: $0.amount) }, learn: false)
                 matched += 1
             }
             return matched

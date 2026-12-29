@@ -73,6 +73,8 @@ Each deposit is scored against the unpaid invoices in its currency:
 
 A match is recorded automatically only at 90 or above, with nothing left over and no second explanation that points at different invoices. Reference matching is strict on purpose: `INV-0042` does not match `INV-00421` or `PO-0042`.
 
+The matcher learns. When you place a deposit by hand whose description does not name the customer (a parent company paying a subsidiary's bills, a director paying from a personal account), Remit remembers that payer and recognises them on the next statement. Only a person's decision teaches it; its own automatic matches never do. What it has learned is listed on the Bank page and can be forgotten.
+
 Importing is safe to repeat. Each line is fingerprinted, so importing the same file twice, or two statements that overlap, adds nothing, while two identical lines inside one file are both kept. Dates such as `03/04/2026` are read as day-first or month-first from the rest of the file, and when the file cannot settle it Remit asks instead of guessing.
 
 ## API
@@ -88,7 +90,7 @@ The console is a client of the same JSON API you can call yourself.
 | `POST /api/preview` | Totals for lines that are not saved yet |
 | `GET POST /api/schedules`, `PUT DELETE /api/schedules/:id` | Recurring schedules |
 | `GET POST /api/reminders`, `PUT DELETE /api/reminders/:id` | Reminder rules and the outbox |
-| `POST /api/bank/import`, `GET /api/bank`, `POST /api/bank/:id/apply` `ignore` `restore` | Bank statements |
+| `POST /api/bank/import`, `GET /api/bank`, `POST /api/bank/:id/apply` `ignore` `restore`, `GET /api/bank/payers` | Bank statements and learned payers |
 | `GET /api/reports/aging` `cash` `forecast` | Reports |
 | `GET /api/export/invoices.csv` `payments.csv` `aging.csv` | CSV for a spreadsheet; payments take `from` and `to` |
 | `GET /healthz` | 200 while the database answers and the automation is running, 503 otherwise |

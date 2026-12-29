@@ -80,6 +80,18 @@ public final class Ledger: @unchecked Sendable {
                 try db.exec("PRAGMA user_version = 3")
             }
         }
+        if version < 4 {
+            // Who a bank calls a payer, learned each time a person matches a deposit the name alone could not place.
+            try db.tx {
+                try db.exec("""
+                CREATE TABLE payer_aliases(
+                  id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE,
+                  customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+                  uses INTEGER NOT NULL DEFAULT 0, learned_at INTEGER NOT NULL);
+                PRAGMA user_version = 4;
+                """)
+            }
+        }
     }
 
     private func createSchema() throws {

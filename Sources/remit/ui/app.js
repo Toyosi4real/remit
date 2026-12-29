@@ -703,7 +703,7 @@ async function recurring() {
 
 // ---------- bank ----------
 async function bank() {
-  const lines = await get('/bank');
+  const [lines, payers] = await Promise.all([get('/bank'), get('/bank/payers')]);
   state.bankCount = lines.filter(l => l.state === 'unmatched' || l.state === 'partial').length;
   let tab = 'review';
   const reload = () => bank();
@@ -755,8 +755,18 @@ async function bank() {
     }).catch(e => toast(e.message, true));
   }
   function draw() {
-    fill(tabBar, [['review', 'To review'], ['matched', 'Matched'], ['ignored', 'Ignored']].map(([k, label]) =>
-      h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; draw(); } }, label, h('span', {}, lines.filter(l => inTab(l, k)).length))));
+    fill(tabBar, [['review', 'To review'], ['matched', 'Matched'], ['ignored', 'Ignored'], ['payers', 'Learned payers']].map(([k, label]) =>
+      h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; draw(); } }, label, h('span', {}, k === 'payers' ? payers.length : lines.filter(l => inTab(l, k)).length))));
+    if (tab === 'payers') {
+      fill(body, payers.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'On the statement'), h('th', {}, 'Is this customer'), h('th', { class: 'hide-sm' }, 'Learned'), h('th', {}))),
+        h('tbody', {}, payers.map(p => h('tr', {}, h('td', { class: 'strong' }, p.payer),
+          h('td', {}, h('a', { href: '#/customers/' + p.customerId, style: 'text-decoration:underline' }, p.customerName)),
+          h('td', { class: 'hide-sm muted' }, stamp(p.learnedAt)),
+          h('td', { class: 'num' }, h('button', { class: 'btn sm ghost', onclick: async () => { if (await act(() => api('DELETE', '/bank/payers/' + p.id), 'Forgotten')) reload(); } }, 'Forget')))))))
+        : h('div', { class: 'empty' }, h('b', {}, 'Nothing learned yet'), 'When you match a deposit whose description does not name the customer, Remit remembers the payer and places their next payment for you.'));
+      return;
+    }
     const rows = lines.filter(l => inTab(l, tab));
     fill(body, rows.length ? rows.map(l => {
       const s = l.suggestion;
