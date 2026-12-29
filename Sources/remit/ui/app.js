@@ -363,7 +363,7 @@ function sheet(d, settings) {
   const label = { paid: 'Paid', void: 'Void', draft: 'Draft', partial: 'Partly paid', overdue: `Overdue by ${plural(i.daysOverdue, 'day')}` }[i.state] || 'Due ' + day(i.dueDay);
   const lines = text => String(text || '').split('\n').flatMap((l, k) => k ? [h('br'), l] : [l]);
   return h('div', { class: 'sheet' },
-    h('header', {}, h('div', {}, h('div', { class: 'biz' }, settings.businessName), h('div', { class: 'addr' }, lines(settings.businessAddress)), h('div', { class: 'addr' }, settings.businessEmail)),
+    h('header', {}, h('div', {}, h('div', { class: 'biz' }, settings.businessName), h('div', { class: 'addr' }, lines(settings.businessAddress)), h('div', { class: 'addr' }, settings.businessEmail), settings.taxNumber ? h('div', { class: 'addr tax' }, 'Tax number ' + settings.taxNumber) : null),
       h('div', { class: 'meta' }, h('div', { class: 'doc' }, 'Invoice'), h('div', { class: 'no' }, i.number || 'Draft'), h('span', { class: 'pill ' + tone }, label))),
     h('section', { class: 'parties' }, h('div', {}, h('h2', {}, 'Billed to'), h('div', { class: 'who' }, d.customer.name), h('div', { class: 'addr' }, lines(d.customer.address))),
       h('div', { class: 'dates' }, h('div', {}, h('span', {}, 'Issued'), h('b', {}, day(i.issueDay))), h('div', {}, h('span', {}, 'Due'), h('b', {}, day(i.dueDay))), i.poNumber ? h('div', {}, h('span', {}, 'PO number'), h('b', {}, i.poNumber)) : null)),

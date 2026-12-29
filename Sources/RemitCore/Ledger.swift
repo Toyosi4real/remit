@@ -121,10 +121,21 @@ public final class Ledger: @unchecked Sendable {
                 """)
             }
         }
+        if version < 6 {
+            // The business profile gains a tax number. Settings are one stored record, so it is written out again
+            // in full: every database at this version holds the complete profile, whichever build last saved it.
+            try db.tx {
+                if let row = try db.one("SELECT value FROM settings WHERE key = 'settings'"),
+                   let stored = try? JSONDecoder().decode(Settings.self, from: Data(row.text("value").utf8)) {
+                    try storeSettings(stored)
+                }
+                try db.exec("PRAGMA user_version = 6")
+            }
+        }
     }
 
     /// The newest schema this build knows. A database is brought up to it when it is opened.
-    public static let schemaVersion: Int64 = 5
+    public static let schemaVersion: Int64 = 6
 
     private func createSchema() throws {
         try db.tx {
@@ -221,12 +232,22 @@ public final class Ledger: @unchecked Sendable {
     public func updateSettings(_ new: Settings) throws -> Settings {
         var s = new
         s.businessName = s.businessName.trimmingCharacters(in: .whitespacesAndNewlines)
+        s.businessAddress = s.businessAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        s.businessEmail = s.businessEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        s.taxNumber = s.taxNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        s.paymentInstructions = s.paymentInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
         s.numberPrefix = s.numberPrefix.trimmingCharacters(in: .whitespaces)
         s.baseUrl = s.baseUrl.trimmingCharacters(in: .whitespaces)
         while s.baseUrl.hasSuffix("/") { s.baseUrl.removeLast() }
         guard !s.businessName.isEmpty, s.businessName.count <= 120 else {
             throw RemitError.invalid("business name is required (120 characters at most)")
         }
+        guard !s.businessName.contains(where: \.isNewline) else { throw RemitError.invalid("business name must be one line") }
+        guard s.businessAddress.count <= 500 else { throw RemitError.invalid("business address can be 500 characters at most") }
+        guard s.taxNumber.count <= 40, !s.taxNumber.contains(where: \.isNewline) else {
+            throw RemitError.invalid("tax number is one line of 40 characters at most")
+        }
+        guard s.paymentInstructions.count <= 1000 else { throw RemitError.invalid("payment instructions can be 1,000 characters at most") }
         guard Money.isCurrency(s.currency) else { throw RemitError.invalid("currency must be a three-letter code like USD") }
         guard TimeZone(identifier: s.timezone) != nil else { throw RemitError.invalid("“\(s.timezone)” is not a time zone") }
         guard s.numberPrefix.count <= 12, !s.numberPrefix.contains(where: { $0.isWhitespace }) else {
@@ -257,6 +278,14 @@ public final class Ledger: @unchecked Sendable {
             }
             return s
         }
+    }
+
+    public var profile: BusinessProfile { BusinessProfile(settings) }
+
+    /// Saves the business profile through the same checks as every other setting, in one transaction.
+    @discardableResult
+    public func updateProfile(_ profile: BusinessProfile) throws -> BusinessProfile {
+        try write { BusinessProfile(try updateSettings(profile.applied(to: settings))) }
     }
 
     static func formatNumber(prefix: String, n: Int64) -> String {

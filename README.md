@@ -8,7 +8,7 @@ It is one self-contained program written in Swift: the ledger, the HTTP server a
 
 ## What it does
 
-- **Invoices.** Line items with quantity, unit price and tax rate, the customer's purchase order number, percentage or fixed discounts, drafts that get a number only when issued, part payments, void and duplicate. Every customer gets a private link to a printable copy of their invoice.
+- **Invoices.** Line items with quantity, unit price and tax rate, the customer's purchase order number, percentage or fixed discounts, drafts that get a number only when issued, part payments, void and duplicate. Every customer gets a private link to a printable copy of their invoice, headed with your business name, address and tax number and ending with how to pay.
 - **Recurring billing.** Weekly, monthly, quarterly or yearly schedules that create the invoice and, if you want, issue and email it. A schedule anchored on the 31st bills on the last day of shorter months and returns to the 31st afterwards.
 - **Reminders.** Rules set by days before or after the due date. When a customer promises a date, pause that invoice's reminders until then. A paid invoice is never chased, and a server that was off for a week sends one message per invoice when it comes back, not four.
 - **Bank matching.** Import a CSV statement and Remit pairs each deposit with the invoices it pays. Certain matches are recorded on their own; the rest wait in a review queue with a score and the reason for it.
@@ -96,6 +96,7 @@ The console is a client of the same JSON API you can call yourself.
 | `POST /api/bank/import`, `GET /api/bank`, `POST /api/bank/:id/apply` `ignore` `restore`, `GET /api/bank/payers` | Bank statements and learned payers |
 | `GET /api/reports/aging` `cash` `forecast` | Reports |
 | `GET /api/export/invoices.csv` `payments.csv` `aging.csv` `audit.csv` | CSV for a spreadsheet; payments take `from` and `to`, the audit log takes the same filters as below |
+| `GET PUT /api/admin/profile` | The business profile printed on invoices: name, address, email, tax number, payment instructions, default terms and currency, number prefix and next number |
 | `GET /api/admin/audit` | The audit log, newest first: filter with `area`, `action`, `who`, `q`, `from`, `to`; page with `offset` and `limit` |
 | `GET /healthz` | 200 while the database answers and the automation is running, 503 otherwise |
 
@@ -111,7 +112,7 @@ Amounts are in minor units (`125000` is 1,250.00) and dates are `YYYY-MM-DD`. Er
 Sources/RemitCore   Money, dates, the ledger, automation, bank matching, reports, the API
 Sources/remit       Command line, the HTTP server, and the console (HTML, CSS, JavaScript)
 Sources/CSQLite     Module map for the system SQLite library
-Tests               115 tests
+Tests               120 tests
 ```
 
 `RemitCore` has no knowledge of sockets or files beyond its database, and takes its clock and mailer as parameters, which is what lets the tests move time forward a day at a time and check exactly which reminders went out.

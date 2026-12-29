@@ -264,6 +264,8 @@ public final class API: Sendable {
             default: throw RemitError.notFound("not found")
             }
 
+        case ("GET", 2, "admin") where r[1] == "profile": return json(ledger.profile)
+        case ("PUT", 2, "admin") where r[1] == "profile": return json(try ledger.updateProfile(try decode(BusinessProfile.self, req)))
         case ("GET", 2, "admin") where r[1] == "audit":
             let number = { (name: String, fallback: Int) throws -> Int in
                 guard let raw = req.query[name], !raw.isEmpty else { return fallback }
@@ -365,7 +367,7 @@ public enum InvoicePage {
         <meta name="robots" content="noindex"><title>Invoice \(number) · \(e(s.businessName))</title>
         <link rel="stylesheet" href="/invoice.css"></head>
         <body class="public"><main class="sheet">
-        <header><div><div class="biz">\(e(s.businessName))</div><div class="addr">\(block(s.businessAddress))</div><div class="addr">\(e(s.businessEmail))</div></div>
+        <header><div><div class="biz">\(e(s.businessName))</div><div class="addr">\(block(s.businessAddress))</div><div class="addr">\(e(s.businessEmail))</div>\(s.taxNumber.isEmpty ? "" : "<div class=\"addr tax\">Tax number \(e(s.taxNumber))</div>")</div>
         <div class="meta"><div class="doc">Invoice</div><div class="no">\(number)</div><span class="pill \(status.tone)">\(e(status.label))</span></div></header>
         <section class="parties"><div><h2>Billed to</h2><div class="who">\(e(d.customer.name))</div><div class="addr">\(block(d.customer.address))</div></div>
         <div class="dates"><div><span>Issued</span><b>\(inv.issueDay.long)</b></div><div><span>Due</span><b>\(inv.dueDay.long)</b></div>\(inv.poNumber.isEmpty ? "" : "<div><span>PO number</span><b>\(e(inv.poNumber))</b></div>")</div></section>

@@ -73,7 +73,7 @@ extension Ledger {
         let percent = { (bp: Int64) in InvoicePage.percent(bp) }
         return [
             change("business name", a.businessName, b.businessName), change("address", a.businessAddress, b.businessAddress),
-            change("email", a.businessEmail, b.businessEmail),
+            change("email", a.businessEmail, b.businessEmail), change("tax number", a.taxNumber, b.taxNumber),
             change("currency", a.currency, b.currency), change("time zone", a.timezone, b.timezone),
             change("number prefix", a.numberPrefix, b.numberPrefix), change("next number", String(a.nextNumber), String(b.nextNumber)),
             change("default terms", "\(a.defaultTermsDays) days", "\(b.defaultTermsDays) days"),

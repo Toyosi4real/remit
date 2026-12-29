@@ -14,7 +14,55 @@ public struct Settings: Codable, Equatable, Sendable {
     public var baseUrl = "http://127.0.0.1:7900"
     public var paymentInstructions = "Pay by bank transfer and quote the invoice number as the reference."
     public var sendReceipts = true
+    /// The business's tax registration (a VAT, GST or EIN number), printed on every invoice when set.
+    public var taxNumber = ""
     public init() {}
+
+    /// Settings saved before the tax number existed, or sent by a client that does not know it, still load.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        businessName = try c.decode(String.self, forKey: .businessName)
+        businessAddress = try c.decode(String.self, forKey: .businessAddress)
+        businessEmail = try c.decode(String.self, forKey: .businessEmail)
+        currency = try c.decode(String.self, forKey: .currency)
+        timezone = try c.decode(String.self, forKey: .timezone)
+        numberPrefix = try c.decode(String.self, forKey: .numberPrefix)
+        nextNumber = try c.decode(Int64.self, forKey: .nextNumber)
+        defaultTermsDays = try c.decode(Int64.self, forKey: .defaultTermsDays)
+        defaultTaxBp = try c.decode(Int64.self, forKey: .defaultTaxBp)
+        baseUrl = try c.decode(String.self, forKey: .baseUrl)
+        paymentInstructions = try c.decode(String.self, forKey: .paymentInstructions)
+        sendReceipts = try c.decode(Bool.self, forKey: .sendReceipts)
+        taxNumber = try c.decodeIfPresent(String.self, forKey: .taxNumber) ?? ""
+    }
+}
+
+/// Who the invoices are from: the part of the settings a customer sees, and how invoices are numbered.
+public struct BusinessProfile: Codable, Equatable, Sendable {
+    public var businessName: String
+    public var businessAddress: String
+    public var businessEmail: String
+    public var taxNumber: String
+    public var paymentInstructions: String
+    public var defaultTermsDays: Int64
+    public var currency: String
+    public var numberPrefix: String
+    public var nextNumber: Int64
+
+    public init(_ s: Settings) {
+        businessName = s.businessName; businessAddress = s.businessAddress; businessEmail = s.businessEmail
+        taxNumber = s.taxNumber; paymentInstructions = s.paymentInstructions; defaultTermsDays = s.defaultTermsDays
+        currency = s.currency; numberPrefix = s.numberPrefix; nextNumber = s.nextNumber
+    }
+
+    /// These fields laid over the settings they belong to; everything else is left as it was.
+    public func applied(to settings: Settings) -> Settings {
+        var s = settings
+        s.businessName = businessName; s.businessAddress = businessAddress; s.businessEmail = businessEmail
+        s.taxNumber = taxNumber; s.paymentInstructions = paymentInstructions; s.defaultTermsDays = defaultTermsDays
+        s.currency = currency; s.numberPrefix = numberPrefix; s.nextNumber = nextNumber
+        return s
+    }
 }
 
 public struct Customer: Codable, Equatable, Sendable {

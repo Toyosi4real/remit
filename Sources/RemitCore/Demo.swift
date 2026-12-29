@@ -58,6 +58,7 @@ public enum Demo {
         s.businessName = "Harbour & Pine Studio"
         s.businessAddress = "2 Pine Quay\nLiverpool L3 4BX"
         s.businessEmail = "accounts@harbourandpine.example"
+        s.taxNumber = "GB 000 0000 00"
         s.currency = "GBP"
         s.timezone = "Europe/London"
         s.defaultTermsDays = 14
