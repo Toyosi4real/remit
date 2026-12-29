@@ -117,6 +117,8 @@ func run() -> Never {
         "/app.js": ("text/javascript; charset=utf-8", PackageResources.app_js),
         "/style.css": ("text/css; charset=utf-8", PackageResources.style_css),
         "/invoice.css": ("text/css; charset=utf-8", PackageResources.invoice_css),
+        "/boot.js": ("text/javascript; charset=utf-8", PackageResources.boot_js),
+        "/print.js": ("text/javascript; charset=utf-8", PackageResources.print_js),
     ]
     let assetDir = uiDir
     let boundHost = host
@@ -138,7 +140,7 @@ func run() -> Never {
             if let assetDir, let fresh = FileManager.default.contents(atPath: assetDir + (request.path == "/" ? "/index.html" : request.path)) {
                 body = fresh
             }
-            return HTTPResponse(status: 200, contentType: asset.type, body: body, headers: ["Cache-Control": "no-cache"])
+            return HTTPResponse(status: 200, contentType: asset.type, body: body, headers: ["Cache-Control": "no-cache", "Content-Security-Policy": API.contentPolicy, "Referrer-Policy": "no-referrer"])
         }
     } catch {
         fail("\(error)", code: 1)

@@ -21,7 +21,7 @@ let package = Package(
                 .embedInCode("ui/index.html"),
                 .embedInCode("ui/app.js"),
                 .embedInCode("ui/style.css"),
-                .embedInCode("ui/invoice.css"),
+                .embedInCode("ui/invoice.css"), .embedInCode("ui/boot.js"), .embedInCode("ui/print.js"),
             ]
         ),
         .testTarget(name: "RemitCoreTests", dependencies: ["RemitCore"]),

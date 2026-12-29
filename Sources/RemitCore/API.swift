@@ -50,6 +50,11 @@ public final class API: Sendable {
         self.demo = demo
     }
 
+    /// Pages may load only this server's own files and run no inline script, so text a customer typed
+    /// could not become code even if an escaping bug slipped through.
+    public static let contentPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        + "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
     private struct Message: Codable { var error: String }
     private struct Done: Codable { var ok = true; var result: String? }
     private struct Meta: Codable { var version: String; var demo: Bool; var mergeFields: [String]; var locked: Bool; var today: Day; var business: String }
@@ -106,7 +111,8 @@ public final class API: Sendable {
                 let detail = try ledger.publicInvoice(token: parts[1])
                 return HTTPResponse(status: 200, contentType: "text/html; charset=utf-8",
                                     body: Data(InvoicePage.render(detail, settings: ledger.settings).utf8),
-                                    headers: ["Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"])
+                                    headers: ["Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer",
+                                              "Content-Security-Policy": API.contentPolicy])
             }
             let route = Array(parts.dropFirst())
             if route == ["meta"], req.method == "GET" {
@@ -302,7 +308,8 @@ public enum InvoicePage {
         <section class="sums">\(sums)</section>
         \(inv.notes.isEmpty ? "" : "<section class=\"notes\"><h2>Notes</h2><p>\(block(inv.notes))</p></section>")
         \(inv.status == "open" && !s.paymentInstructions.isEmpty ? "<section class=\"notes pay\"><h2>How to pay</h2><p>\(block(s.paymentInstructions))</p><p>Reference: <b>\(number)</b></p></section>" : "")
-        <footer><button onclick="window.print()">Print or save as PDF</button></footer>
+        <footer><button data-print>Print or save as PDF</button></footer>
+        <script src="/print.js"></script>
         </main></body></html>
         """
     }

@@ -78,6 +78,8 @@ import Testing
         let inv = try w.ledger.sendInvoice(d.invoice.id).invoice
         let page = API(ledger: w.ledger).handle(HTTPRequest(method: "GET", path: "/i/" + inv.token))!
         #expect(page.contentType.hasPrefix("text/html") && page.headers["X-Robots-Tag"] == "noindex")
+        #expect(page.headers["Content-Security-Policy"]?.contains("default-src 'self'") == true)
+        #expect(!page.text.contains("onclick") && page.text.contains("<script src=\"/print.js\">"))
         let html = page.text
         #expect(!html.contains("<script>") && !html.contains("<img") && !html.contains("<i>Work"))
         #expect(html.contains("&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;"))
