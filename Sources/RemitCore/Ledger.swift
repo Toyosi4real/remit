@@ -65,7 +65,17 @@ public final class Ledger: @unchecked Sendable {
 
     private func migrate() throws {
         let version = try db.scalar("PRAGMA user_version")
-        if version >= 1 { return }
+        if version < 1 { try createSchema() }
+        if version < 2 {
+            // A promise to pay: reminders for this invoice wait until this day.
+            try db.tx {
+                try db.exec("ALTER TABLE invoices ADD COLUMN remind_after INTEGER")
+                try db.exec("PRAGMA user_version = 2")
+            }
+        }
+    }
+
+    private func createSchema() throws {
         try db.tx {
             try db.exec("""
             CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);

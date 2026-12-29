@@ -384,6 +384,42 @@ import Testing
     }
 }
 
+@Suite struct PauseTests {
+    @Test func aPromiseToPayHoldsTheReminders() throws {
+        let w = try World("2026-03-01")
+        let inv = try w.issued(try w.customer(), 5_000, issue: "2026-03-01", due: "2026-03-10")
+        w.go("2026-03-11")
+        #expect(try w.ledger.tick().remindersSent == 1)                       // 1 day after
+        let held = try w.ledger.pauseReminders(inv.id, until: day("2026-04-05"))
+        #expect(held.invoice.remindersPausedUntil == day("2026-04-05") && held.invoice.state == "overdue")
+        #expect(held.nextReminder == nil)                                     // every remaining rule falls inside the hold
+        w.go("2026-03-17")
+        #expect(try w.ledger.tick() == TickResult())                          // 7 days after: held
+        w.go("2026-04-04")
+        #expect(try w.ledger.tick() == TickResult())                          // 21 days after: still held
+        w.go("2026-04-05")
+        let after = try w.ledger.tick()                                       // the hold ends: one message, not two
+        #expect(after.remindersSent == 1 && after.remindersSkipped == 1)
+        #expect(w.mailer.delivered.last?.subject.hasPrefix("Final reminder") == true)
+        #expect(try w.reload(inv).remindersPausedUntil == nil)
+    }
+
+    @Test func resumingEarlyAndTheLimits() throws {
+        let w = try World("2026-03-01")
+        let inv = try w.issued(try w.customer(), 5_000, issue: "2026-03-01", due: "2026-03-10")
+        w.go("2026-03-12")
+        #expect(failure { _ = try w.ledger.pauseReminders(inv.id, until: day("2026-03-12")) }?.message == "choose a day after today")
+        #expect(failure { _ = try w.ledger.pauseReminders(inv.id, until: day("2026-07-01")) }?.message.contains("90 days") == true)
+        _ = try w.ledger.pauseReminders(inv.id, until: day("2026-03-30"))
+        #expect(try w.ledger.tick() == TickResult())
+        let resumed = try w.ledger.pauseReminders(inv.id, until: nil)
+        #expect(resumed.invoice.remindersPausedUntil == nil && resumed.events.contains { $0.kind == "reminders_resumed" })
+        #expect(try w.ledger.tick().remindersSent == 1)
+        try w.ledger.recordPayment(inv.id, .init(amount: 5_000))
+        #expect(failure { _ = try w.ledger.pauseReminders(inv.id, until: day("2026-03-30")) }?.kind == .conflict)
+    }
+}
+
 @Suite struct ScheduleTests {
     private func retainer(_ w: World, _ c: Customer, next: String, interval: String = "monthly", end: String? = nil, auto: Bool = true) throws -> Schedule {
         try w.ledger.createSchedule(.init(customerId: c.id, name: "Retainer", interval: interval, nextDay: day(next), endDay: end.map(day),

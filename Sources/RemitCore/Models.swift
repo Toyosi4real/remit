@@ -92,6 +92,8 @@ public struct Invoice: Codable, Equatable, Sendable {
     public var paid: Int64
     public var balance: Int64
     public var daysOverdue: Int64
+    /// Set while reminders are on hold, for example after the customer promised a payment date.
+    public var remindersPausedUntil: Day? = nil
 }
 
 public struct InvoiceInput: Codable, Sendable {

@@ -288,3 +288,4 @@ dialog footer .error-text { margin-right: auto; }
 .icon-btn { display: inline-grid; vertical-align: middle; }
 .kv dd { white-space: pre-line; }
 .row { align-items: end; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }

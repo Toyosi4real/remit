@@ -22,7 +22,8 @@ extension Ledger {
             paidAt: r.optInt("paid_at"), paidDay: r.optDay("paid_day"), voidedAt: r.optInt("voided_at"),
             createdAt: r.int("created_at"), scheduleId: r.optInt("schedule_id"), subtotal: r.int("subtotal"),
             discountAmount: r.int("discount"), tax: r.int("tax"), total: total, paid: paid,
-            balance: status == "open" ? total - paid : 0, daysOverdue: overdue ? Int64(today.n - due.n) : 0)
+            balance: status == "open" ? total - paid : 0, daysOverdue: overdue ? Int64(today.n - due.n) : 0,
+            remindersPausedUntil: status == "open" ? r.optDay("remind_after").flatMap { $0 > today ? $0 : nil } : nil)
     }
 
     func invoiceRow(_ id: Int64) throws -> Row {
@@ -235,6 +236,26 @@ extension Ledger {
     }
 
     @discardableResult
+    /// Holds reminders for an invoice until a day, or resumes them with nil. The invoice stays overdue in every
+    /// report: only the chasing stops. When the hold ends, one reminder goes out, not the backlog.
+    public func pauseReminders(_ id: Int64, until: Day?) throws -> InvoiceDetail {
+        try write {
+            let row = try invoiceRow(id)
+            guard row.text("status") == "open" else { throw RemitError.conflict("\(label(row)) is not awaiting payment") }
+            if let until {
+                guard until > today else { throw RemitError.invalid("choose a day after today") }
+                guard until.n - today.n <= 90 else { throw RemitError.invalid("reminders can be paused for at most 90 days") }
+                try db.run("UPDATE invoices SET remind_after = ? WHERE id = ?", [.of(until), .int(id)])
+                try log(id, "reminders_paused", "Reminders paused until \(until.long)")
+            } else {
+                guard row.optDay("remind_after").map({ $0 > today }) == true else { return try detail(row) }
+                try db.run("UPDATE invoices SET remind_after = NULL WHERE id = ?", [.int(id)])
+                try log(id, "reminders_resumed", "Reminders resumed")
+            }
+            return try detail(try invoiceRow(id))
+        }
+    }
+
     public func voidInvoice(_ id: Int64) throws -> InvoiceDetail {
         try write {
             let row = try invoiceRow(id)

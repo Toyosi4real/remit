@@ -213,6 +213,7 @@ extension Ledger {
             let day = inv.dueDay.adding(days: Int(rule.offsetDays))
             if day <= sentDay { continue }
             if day < today { continue }
+            if let hold = inv.remindersPausedUntil, day < hold { continue }
             return UpcomingReminder(day: day, subject: Template.render(rule.subject, fields(inv, try customer(inv.customerId))))
         }
         return nil
@@ -231,6 +232,7 @@ extension Ledger {
         let zone = settings.timezone
         for row in try db.query(Ledger.invoiceSelect + " WHERE i.status = 'open' AND i.sent_at IS NOT NULL") {
             let inv = invoice(from: row, today: today)
+            if inv.remindersPausedUntil != nil { continue }
             let sentDay = Day.at(inv.sentAt ?? now, zone: zone)
             var state: [Int64: (outcome: String, at: Int64, attempts: Int64)] = [:]
             for r in try db.query("SELECT * FROM reminders_sent WHERE invoice_id = ?", [.int(inv.id)]) {

@@ -399,6 +399,14 @@ async function invoiceDetail(id) {
   if (i.status === 'paid' || i.status === 'void') {
     buttons.push(h('button', { class: 'btn', onclick: async () => { const r = await act(() => api('POST', `/invoices/${id}/duplicate`), 'Draft copy created'); if (r) location.hash = '#/invoices/' + r.invoice.id; } }, 'Duplicate as a new draft'));
   }
+  const pauseDialog = () => {
+    const soon = new Date(state.meta.today + 'T00:00:00Z'); soon.setUTCDate(soon.getUTCDate() + 7);
+    const next = new Date(state.meta.today + 'T00:00:00Z'); next.setUTCDate(next.getUTCDate() + 1);
+    const until = h('input', { type: 'date', required: true, value: soon.toISOString().slice(0, 10), min: next.toISOString().slice(0, 10) });
+    dialog({ title: 'Pause reminders', submit: 'Pause', hint: 'The invoice stays overdue in your reports. When the pause ends, one reminder is sent.',
+      body: h('label', { class: 'field' }, h('span', {}, 'The customer has promised to pay by'), until),
+      onSubmit: async () => { await api('POST', `/invoices/${id}/pause`, { until: until.value }); toast('Reminders paused'); reload(); } });
+  };
   const dueLine = i.status === 'open' ? `Due ${day(i.dueDay)} · ${relative(i.dueDay)}` : i.status === 'paid' ? `Paid ${day(i.paidDay)}` : i.status === 'draft' ? 'Not issued yet' : 'No longer owed';
   shell('invoices', [
     head(i.number || 'Draft invoice', h('span', {}, h('a', { href: '#/customers/' + i.customerId, style: 'text-decoration:underline' }, i.customerName)), [pill(i.state)], ['#/invoices', 'Invoices']),
@@ -406,7 +414,11 @@ async function invoiceDetail(id) {
       h('div', { class: 'aside' },
         h('div', { class: 'card due-card' }, h('div', { class: 'muted small strong' }, i.status === 'open' ? 'Amount due' : i.status === 'paid' ? 'Paid in full' : 'Total'),
           h('div', { class: 'amount' }, money(i.status === 'open' ? i.balance : i.total, cur)), h('div', { class: i.state === 'overdue' ? 'error-text' : 'muted' }, dueLine),
-          d.nextReminder ? h('div', { class: 'muted small', style: 'margin-top:8px' }, `Next reminder ${relative(d.nextReminder.day)} (${day(d.nextReminder.day, false)})`) : null,
+          i.remindersPausedUntil
+            ? h('div', { class: 'muted small', style: 'margin-top:8px' }, `Reminders paused until ${day(i.remindersPausedUntil, false)} · `,
+                h('button', { class: 'linkish', onclick: () => post('pause', { until: null }, 'Reminders resumed') }, 'Resume'))
+            : d.nextReminder ? h('div', { class: 'muted small', style: 'margin-top:8px' }, `Next reminder ${relative(d.nextReminder.day)} (${day(d.nextReminder.day, false)}) · `,
+                h('button', { class: 'linkish', onclick: pauseDialog }, 'Pause')) : null,
           h('div', { class: 'btns' }, buttons)),
         d.payments.length ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Payments')),
           h('div', { class: 'list', style: 'margin-top:12px' }, d.payments.map(p => h('div', {}, h('span', { class: 'grow' }, h('b', {}, money(p.amount, cur)), h('span', {}, `${day(p.day)} · ${p.method}${p.bankLineId ? ' · from the bank' : ''}`)),
