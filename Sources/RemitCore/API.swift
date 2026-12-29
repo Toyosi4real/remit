@@ -84,6 +84,7 @@ public final class API: Sendable {
     private struct PreviewInput: Codable { var lines: [LineInput]; var discount: Discount? }
     private struct SendInput: Codable { var deliver: Bool? }
     private struct PauseInput: Codable { var until: Day? }
+    private struct PreviewMessage: Codable { var subject: String; var body: String }
     private struct ImportInput: Codable { var name: String?; var csv: String; var currency: String?; var dateOrder: String? }
     private struct ApplyInput: Codable { var allocations: [AllocationInput] }
     private struct Count: Codable { var matched: Int }
@@ -223,6 +224,9 @@ public final class API: Sendable {
 
         case ("GET", 1, "reminders"):
             return json(Reminders(rules: try ledger.reminderRules(), outbox: try ledger.outbox(), mergeFields: Template.fields))
+        case ("POST", 2, "reminders") where r[1] == "preview":
+            let input = try decode(PreviewMessage.self, req)
+            return json(try ledger.previewReminder(subject: input.subject, body: input.body))
         case ("POST", 1, "reminders"): return json(try ledger.createReminderRule(try decode(ReminderRuleInput.self, req)), status: 201)
         case ("PUT", 2, "reminders"): return json(try ledger.updateReminderRule(try id(r[1]), try decode(ReminderRuleInput.self, req)))
         case ("DELETE", 2, "reminders"):

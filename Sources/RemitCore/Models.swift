@@ -252,3 +252,12 @@ public struct Health: Codable, Equatable, Sendable {
     public var ok: Bool
     public var problem: String?
 }
+
+public struct ReminderPreview: Codable, Equatable, Sendable {
+    public var subject: String
+    public var body: String
+    public var recipient: String
+    /// The real invoice the figures came from; nil when they are made up.
+    public var invoiceNumber: String?
+    public var sample: Bool
+}

@@ -89,7 +89,7 @@ The console is a client of the same JSON API you can call yourself.
 | `POST /api/invoices/:id/send` `void` `duplicate` `payments` `pause` | Issue, void, copy, record a payment, hold reminders |
 | `POST /api/preview` | Totals for lines that are not saved yet |
 | `GET POST /api/schedules`, `PUT DELETE /api/schedules/:id` | Recurring schedules |
-| `GET POST /api/reminders`, `PUT DELETE /api/reminders/:id` | Reminder rules and the outbox |
+| `GET POST /api/reminders`, `PUT DELETE /api/reminders/:id`, `POST /api/reminders/preview` | Reminder rules, the outbox, and a message as a customer would read it |
 | `POST /api/bank/import`, `GET /api/bank`, `POST /api/bank/:id/apply` `ignore` `restore`, `GET /api/bank/payers` | Bank statements and learned payers |
 | `GET /api/reports/aging` `cash` `forecast` | Reports |
 | `GET /api/export/invoices.csv` `payments.csv` `aging.csv` | CSV for a spreadsheet; payments take `from` and `to` |
@@ -107,7 +107,7 @@ Amounts are in minor units (`125000` is 1,250.00) and dates are `YYYY-MM-DD`. Er
 Sources/RemitCore   Money, dates, the ledger, automation, bank matching, reports, the API
 Sources/remit       Command line, the HTTP server, and the console (HTML, CSS, JavaScript)
 Sources/CSQLite     Module map for the system SQLite library
-Tests               90 tests
+Tests               105 tests
 ```
 
 `RemitCore` has no knowledge of sockets or files beyond its database, and takes its clock and mailer as parameters, which is what lets the tests move time forward a day at a time and check exactly which reminders went out.

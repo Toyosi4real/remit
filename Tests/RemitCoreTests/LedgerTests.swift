@@ -423,6 +423,24 @@ import Testing
     }
 }
 
+@Suite struct ReminderPreviewTests {
+    @Test func aPreviewUsesTheInvoiceMostInNeedOfChasing() throws {
+        let w = try World("2026-03-01")
+        let sample = try w.ledger.previewReminder(subject: "Invoice {{invoice.number}}", body: "Hi {{customer.name}}, {{amount_due}} is {{days_overdue}} days late.")
+        #expect(sample.sample && sample.invoiceNumber == nil && sample.subject == "Invoice INV-0001" && sample.body == "Hi Sample Customer, $1,250.00 is 7 days late.")
+        try w.issued(try w.customer("Newer Co"), 900, issue: "2026-03-01", due: "2026-03-20")
+        let old = try w.issued(try w.customer("Acme Ltd"), 5_000, issue: "2026-03-01", due: "2026-03-10")
+        w.go("2026-03-15")
+        let real = try w.ledger.previewReminder(subject: "Invoice {{invoice.number}}", body: "Hi {{customer.name}}, {{amount_due}} is {{days_overdue}} days late.")
+        #expect(real == ReminderPreview(subject: "Invoice \(old.number!)", body: "Hi Acme Ltd, $50.00 is 5 days late.", recipient: "ap@acme.example", invoiceNumber: old.number, sample: false))
+        #expect(w.mailer.delivered.count == 2)                                 // the two invoice emails: a preview sends nothing
+        #expect(failure { _ = try w.ledger.previewReminder(subject: "x", body: "{{custmer.name}}") }?.message == "unknown merge field: {{custmer.name}}")
+        let api = API(ledger: w.ledger)
+        let r = api.handle(HTTPRequest(method: "POST", path: "/api/reminders/preview", body: Data(#"{"subject":"Due {{due_date}}","body":"b"}"#.utf8)))
+        #expect(r?.status == 200 && r?.text.contains("Due 10 March 2026") == true)
+    }
+}
+
 @Suite struct PauseTests {
     @Test func aPromiseToPayHoldsTheReminders() throws {
         let w = try World("2026-03-01")

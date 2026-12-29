@@ -807,8 +807,24 @@ async function reminders() {
       last.value = last.value.slice(0, at) + `{{${f}}}` + last.value.slice(last.selectionEnd ?? at);
       last.focus(); last.selectionStart = last.selectionEnd = at + f.length + 4;
     } }, `{{${f}}}`)));
+    // What the customer would read, from a real unpaid invoice, redrawn shortly after each keystroke.
+    const shown = h('pre', { class: 'msg', 'aria-live': 'polite' });
+    const shownFor = h('div', { class: 'muted small', style: 'margin-bottom:6px' }, 'Preview');
+    let timer, seq = 0;
+    const preview = () => { clearTimeout(timer); timer = setTimeout(async () => {
+      const mine = ++seq;
+      try {
+        const p = await api('POST', '/reminders/preview', { subject: subject.value, body: body.value });
+        if (mine !== seq) return;
+        shownFor.textContent = p.sample ? 'Preview, with made-up figures' : `Preview, as ${p.recipient || 'the customer'} would read it for ${p.invoiceNumber}`;
+        fill(shown, h('b', {}, p.subject), '\n\n' + p.body); shown.classList.remove('error-text');
+      } catch (e) { if (mine === seq) { shown.textContent = e.message; shown.classList.add('error-text'); } }
+    }, 250); };
+    subject.addEventListener('input', preview); body.addEventListener('input', preview);
+    chips.addEventListener('click', preview);
+    preview();
     dialog({ title: r ? 'Edit reminder' : 'New reminder', wide: true, submit: r ? 'Save changes' : 'Add reminder',
-      body: [field('Days from the due date', offset, 'negative is before, positive is after'), field('Subject', subject), field('Message', body), h('div', {}, h('div', { class: 'muted small', style: 'margin-bottom:6px' }, 'Insert a merge field'), chips), h('label', { class: 'check' }, active, 'Active')],
+      body: [field('Days from the due date', offset, 'negative is before, positive is after'), field('Subject', subject), field('Message', body), h('div', {}, h('div', { class: 'muted small', style: 'margin-bottom:6px' }, 'Insert a merge field'), chips), h('div', {}, shownFor, shown), h('label', { class: 'check' }, active, 'Active')],
       onSubmit: async () => {
         const input = { offsetDays: Number(offset.value), subject: subject.value, body: body.value, active: active.checked };
         if (r) await api('PUT', '/reminders/' + r.id, input); else await api('POST', '/reminders', input);
