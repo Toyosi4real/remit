@@ -34,7 +34,7 @@ swift build -c release
 Open http://127.0.0.1:7900. `--demo` fills an empty database with seven months of history for a small design studio so every screen has something to show. Leave it off to start with empty books.
 
 ```
-remit serve [--port 7900] [--host 127.0.0.1] [--data ./remit-data] [--key SECRET] [--demo]
+remit serve [--port 7900] [--host 127.0.0.1] [--data ./remit-data] [--key SECRET] [--demo] [--log]
 remit backup [--data ./remit-data] --out FILE
 remit version
 ```

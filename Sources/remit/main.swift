@@ -11,7 +11,7 @@ let usage = """
 remit \(Remit.version): invoicing that chases its own payments
 
 Usage:
-  remit serve [--port 7900] [--host 127.0.0.1] [--data ./remit-data] [--key SECRET] [--demo]
+  remit serve [--port 7900] [--host 127.0.0.1] [--data ./remit-data] [--key SECRET] [--demo] [--log]
   remit backup [--data ./remit-data] --out FILE
   remit version
 
@@ -21,6 +21,7 @@ Options:
   --data   Folder for the database (default ./remit-data)
   --key    Require this access key for the console and API (or set REMIT_KEY)
   --demo   Fill an empty database with seven months of sample history
+  --log    Print one line per request
 
 """
 
@@ -84,6 +85,7 @@ func run() -> Never {
     var dataDir = "./remit-data"
     var key: String?
     var demo = false
+    var logRequests = false
     var uiDir: String?
     var i = 0
     func value(_ flag: String) -> String {
@@ -104,6 +106,7 @@ func run() -> Never {
             guard !k.isEmpty else { fail("--key cannot be empty", code: 2) }
             key = k
         case "--demo": demo = true
+        case "--log": logRequests = true
         case "--ui": uiDir = value("--ui")
         default: fail("unknown option “\(args[i])”. Run “remit help”.", code: 2)
         }
@@ -171,28 +174,40 @@ func run() -> Never {
     let assetDir = uiDir
     let boundHost = host
 
+    let respond: @Sendable (HTTPRequest) -> HTTPResponse = { request in
+        guard HostGuard.allows(header: request.headers["host"], boundTo: boundHost) else {
+            return HTTPResponse(status: 403, contentType: "text/plain; charset=utf-8", body: Data("this server only answers to localhost\n".utf8))
+        }
+        if let response = api.handle(request) { return response }
+        guard request.method == "GET" || request.method == "HEAD" else {
+            return HTTPResponse(status: 405, contentType: "text/plain; charset=utf-8", body: Data("method not allowed\n".utf8))
+        }
+        guard let asset = assets[request.path] else {
+            return HTTPResponse(status: 404, contentType: "text/plain; charset=utf-8", body: Data("not found\n".utf8))
+        }
+        var body = Data(asset.bytes)
+        if let assetDir, let fresh = FileManager.default.contents(atPath: assetDir + (request.path == "/" ? "/index.html" : request.path)) {
+            body = fresh
+        }
+        let tag = ETag.of(body)
+        if ETag.matches(request.headers["if-none-match"], tag) {
+            return HTTPResponse(status: 304, contentType: asset.type, body: Data(), headers: ["ETag": tag, "Cache-Control": "no-cache"])
+        }
+        return HTTPResponse(status: 200, contentType: asset.type, body: body, headers: ["ETag": tag, "Cache-Control": "no-cache", "Content-Security-Policy": API.contentPolicy, "Referrer-Policy": "no-referrer"])
+    }
+    let logging = logRequests
     let server: Server
     do {
         server = try Server(host: host, port: port) { request in
-            guard HostGuard.allows(header: request.headers["host"], boundTo: boundHost) else {
-                return HTTPResponse(status: 403, contentType: "text/plain; charset=utf-8", body: Data("this server only answers to localhost\n".utf8))
-            }
-            if let response = api.handle(request) { return response }
-            guard request.method == "GET" || request.method == "HEAD" else {
-                return HTTPResponse(status: 405, contentType: "text/plain; charset=utf-8", body: Data("method not allowed\n".utf8))
-            }
-            guard let asset = assets[request.path] else {
-                return HTTPResponse(status: 404, contentType: "text/plain; charset=utf-8", body: Data("not found\n".utf8))
-            }
-            var body = Data(asset.bytes)
-            if let assetDir, let fresh = FileManager.default.contents(atPath: assetDir + (request.path == "/" ? "/index.html" : request.path)) {
-                body = fresh
-            }
-            let tag = ETag.of(body)
-            if ETag.matches(request.headers["if-none-match"], tag) {
-                return HTTPResponse(status: 304, contentType: asset.type, body: Data(), headers: ["ETag": tag, "Cache-Control": "no-cache"])
-            }
-            return HTTPResponse(status: 200, contentType: asset.type, body: body, headers: ["ETag": tag, "Cache-Control": "no-cache", "Content-Security-Policy": API.contentPolicy, "Referrer-Policy": "no-referrer"])
+            guard logging else { return respond(request) }
+            let started = DispatchTime.now().uptimeNanoseconds
+            let response = respond(request)
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
+            // A customer's invoice link is a secret, so the log names the route and not the token.
+            let path = request.path.hasPrefix("/i/") ? "/i/…" : request.path
+            print("\(request.method) \(path) \(response.status) \(String(format: "%.1f", ms))ms")
+            fflush(nil)
+            return response
         }
     } catch {
         fail("\(error)", code: 1)
