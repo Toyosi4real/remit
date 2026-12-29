@@ -130,6 +130,13 @@ import Testing
         #expect(HostGuard.allows(header: "billing.example.com", boundTo: "0.0.0.0"))
     }
 
+    @Test func unchangedFilesAreNotSentAgain() {
+        let a = ETag.of(Data("body { color: red }".utf8)), b = ETag.of(Data("body { color: blue }".utf8))
+        #expect(a != b && a == ETag.of(Data("body { color: red }".utf8)) && a.hasPrefix("\"") && a.hasSuffix("\""))
+        #expect(ETag.matches(a, a) && ETag.matches("W/" + a, a) && ETag.matches("\"other\", " + a, a) && ETag.matches("*", a))
+        #expect(!ETag.matches(b, a) && !ETag.matches(nil, a) && !ETag.matches("", a))
+    }
+
     @Test func theDemoReplaysCleanly() throws {
         let w = try World("2026-12-27")
         try Demo.seed(w.ledger)

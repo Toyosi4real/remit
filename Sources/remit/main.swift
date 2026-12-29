@@ -140,7 +140,11 @@ func run() -> Never {
             if let assetDir, let fresh = FileManager.default.contents(atPath: assetDir + (request.path == "/" ? "/index.html" : request.path)) {
                 body = fresh
             }
-            return HTTPResponse(status: 200, contentType: asset.type, body: body, headers: ["Cache-Control": "no-cache", "Content-Security-Policy": API.contentPolicy, "Referrer-Policy": "no-referrer"])
+            let tag = ETag.of(body)
+            if ETag.matches(request.headers["if-none-match"], tag) {
+                return HTTPResponse(status: 304, contentType: asset.type, body: Data(), headers: ["ETag": tag, "Cache-Control": "no-cache"])
+            }
+            return HTTPResponse(status: 200, contentType: asset.type, body: body, headers: ["ETag": tag, "Cache-Control": "no-cache", "Content-Security-Policy": API.contentPolicy, "Referrer-Policy": "no-referrer"])
         }
     } catch {
         fail("\(error)", code: 1)

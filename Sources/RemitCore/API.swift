@@ -38,6 +38,24 @@ public enum HostGuard {
     }
 }
 
+/// Validators for the console's own files, so a reload costs a 304 and not the whole script again.
+public enum ETag {
+    public static func of(_ body: Data) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325       // FNV-1a: no secrecy needed, only change detection
+        for byte in body { hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
+        return "\"" + String(hash, radix: 16) + "-" + String(body.count, radix: 16) + "\""
+    }
+
+    /// True when an If-None-Match header names this tag (a list, weak tags and `*` all count).
+    public static func matches(_ header: String?, _ tag: String) -> Bool {
+        guard let header else { return false }
+        return header.split(separator: ",").contains {
+            let candidate = $0.trimmingCharacters(in: .whitespaces)
+            return candidate == "*" || candidate == tag || candidate == "W/" + tag
+        }
+    }
+}
+
 /// The HTTP surface, as a plain function from request to response so it can be tested without a socket.
 public final class API: Sendable {
     public let ledger: Ledger
