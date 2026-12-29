@@ -61,11 +61,26 @@ public final class API: Sendable {
     public let ledger: Ledger
     private let key: String?
     private let demo: Bool
+    private let server: ServerInfo
 
-    public init(ledger: Ledger, key: String? = nil, demo: Bool = false) {
+    public init(ledger: Ledger, key: String? = nil, demo: Bool = false, server: ServerInfo = ServerInfo()) {
         self.ledger = ledger
         self.key = key
         self.demo = demo
+        self.server = server
+    }
+
+    /// Where the "Back up now" copies go: a folder beside the database.
+    private var backupFolder: String? { server.dataDirectory.map { $0 + "/backups" } }
+
+    private func requireBackupFolder() throws -> String {
+        guard let folder = backupFolder else { throw RemitError.conflict("this server has no data folder to keep backups in") }
+        return folder
+    }
+
+    private var security: SecurityStatus {
+        SecurityStatus(accessKey: key != nil, host: server.host, port: server.port, loopbackOnly: HostGuard.isLoopback(server.host),
+                       contentPolicy: API.contentPolicy, requestLog: server.requestLog, emailSimulated: ledger.emailIsSimulated)
     }
 
     /// Pages may load only this server's own files and run no inline script, so text a customer typed
@@ -88,6 +103,10 @@ public final class API: Sendable {
     private struct ImportInput: Codable { var name: String?; var csv: String; var currency: String?; var dateOrder: String? }
     private struct ApplyInput: Codable { var allocations: [AllocationInput] }
     private struct Count: Codable { var matched: Int }
+    private struct Admin: Codable {
+        var data: DataStatus; var backups: [BackupFile]; var backupFolder: String?
+        var automation: AutomationStatus; var security: SecurityStatus
+    }
     private struct Reminders: Codable { var rules: [ReminderRule]; var outbox: [OutboxMessage]; var mergeFields: [String] }
 
     private func json<T: Encodable>(_ value: T, status: Int = 200) -> HTTPResponse {
@@ -264,6 +283,24 @@ public final class API: Sendable {
             default: throw RemitError.notFound("not found")
             }
 
+        case ("GET", 1, "admin"):
+            return json(Admin(data: try ledger.dataStatus(), backups: backupFolder.map(Ledger.backups) ?? [], backupFolder: backupFolder,
+                              automation: try ledger.automationStatus(), security: security))
+        case ("POST", 2, "admin") where r[1] == "integrity": return json(try ledger.integrityCheck())
+        case ("POST", 3, "admin") where r[1] == "reminders" && (r[2] == "pause" || r[2] == "resume"):
+            return json(try ledger.setRemindersPaused(r[2] == "pause"))
+        case ("GET", 2, "admin") where r[1] == "backups": return json(Ledger.backups(in: try requireBackupFolder()))
+        case ("POST", 2, "admin") where r[1] == "backups": return json(try ledger.takeBackup(in: try requireBackupFolder()), status: 201)
+        case ("GET", 3, "admin") where r[1] == "backups":
+            // Only a name of the exact shape a backup is given is looked up, so no path can be smuggled in.
+            guard Ledger.backupTime(r[2]) != nil, let bytes = FileManager.default.contents(atPath: try requireBackupFolder() + "/" + r[2]) else {
+                throw RemitError.notFound("no backup named \(r[2])")
+            }
+            return HTTPResponse(status: 200, contentType: "application/octet-stream", body: bytes,
+                                headers: ["Content-Disposition": "attachment; filename=\"\(r[2])\"", "Cache-Control": "no-store"])
+        case ("DELETE", 3, "admin") where r[1] == "backups":
+            try ledger.deleteBackup(r[2], in: try requireBackupFolder())
+            return json(Done())
         case ("GET", 2, "admin") where r[1] == "profile": return json(ledger.profile)
         case ("PUT", 2, "admin") where r[1] == "profile": return json(try ledger.updateProfile(try decode(BusinessProfile.self, req)))
         case ("GET", 2, "admin") where r[1] == "audit":

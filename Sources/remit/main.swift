@@ -50,7 +50,9 @@ func backup(_ args: [String]) -> Never {
     do {
         let ledger = try Ledger(path: source)
         try ledger.backup(to: out)
-        let size = (try? FileManager.default.attributesOfItem(atPath: out)[.size] as? Int) ?? 0
+        let size = ((try? FileManager.default.attributesOfItem(atPath: out))?[.size] as? NSNumber)?.intValue ?? 0
+        // The copy is noted in the live books, credited to the command line, so the admin page shows it was taken.
+        try ledger.acting(as: "command line") { try ledger.noteBackup(name: URL(fileURLWithPath: out).lastPathComponent, sizeBytes: Int64(size)) }
         print("remit: \(try ledger.invoices().count) invoices copied to \(out) (\(size / 1024) KB)")
         exit(0)
     } catch let error as RemitError {
@@ -162,7 +164,8 @@ func run() -> Never {
         fail("cannot open the database in \(dataDir): \(error)", code: 1)
     }
 
-    let api = API(ledger: ledger, key: key, demo: demo)
+    let api = API(ledger: ledger, key: key, demo: demo,
+                  server: ServerInfo(dataDirectory: dataDir, host: host, port: port, requestLog: logRequests))
     let assets: [String: (type: String, bytes: [UInt8])] = [
         "/": ("text/html; charset=utf-8", PackageResources.index_html),
         "/app.js": ("text/javascript; charset=utf-8", PackageResources.app_js),

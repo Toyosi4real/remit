@@ -253,7 +253,7 @@ extension Ledger {
     }
 
     func upcomingReminder(for inv: Invoice) throws -> UpcomingReminder? {
-        guard inv.status == "open", let sentAt = inv.sentAt else { return nil }
+        guard inv.status == "open", let sentAt = inv.sentAt, remindersPausedAt == nil else { return nil }
         let today = self.today
         let sentDay = Day.at(sentAt, zone: settings.timezone)
         let done = Set(try db.query("SELECT rule_id FROM reminders_sent WHERE invoice_id = ? AND outcome != 'retry'", [.int(inv.id)]).map { $0.int("rule_id") })
@@ -274,6 +274,7 @@ extension Ledger {
     /// retried up to three times, an hour or more apart, and then recorded as failed.
     func runReminders() throws -> TickResult {
         var result = TickResult()
+        guard remindersPausedAt == nil else { return result }        // every reminder is on hold from the admin page
         let rules = try reminderRules().filter(\.active)
         guard !rules.isEmpty else { return result }
         let today = self.today

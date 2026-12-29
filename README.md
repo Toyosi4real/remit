@@ -40,7 +40,7 @@ remit backup [--data ./remit-data] --out FILE
 remit version
 ```
 
-`remit backup --out books.sqlite` writes a consistent copy of the database to one file, and is safe to run while the server is up. To restore, stop the server and put that file in the data folder as `remit.sqlite`.
+`remit backup --out books.sqlite` writes a consistent copy of the database to one file, and is safe to run while the server is up. The same copy can be taken from the running server, which keeps them in a `backups` folder inside the data folder, each named for the moment it was taken. To restore, stop the server and put a copy in the data folder as `remit.sqlite`.
 
 `--key` requires an access key for the console and the API; set `REMIT_KEY` instead to keep it out of the process list. Customer invoice links stay open so customers can read what they owe. Remit listens on 127.0.0.1 unless told otherwise, and refuses any other address without a key; put it behind a TLS proxy before exposing it.
 
@@ -96,6 +96,10 @@ The console is a client of the same JSON API you can call yourself.
 | `POST /api/bank/import`, `GET /api/bank`, `POST /api/bank/:id/apply` `ignore` `restore`, `GET /api/bank/payers` | Bank statements and learned payers |
 | `GET /api/reports/aging` `cash` `forecast` | Reports |
 | `GET /api/export/invoices.csv` `payments.csv` `aging.csv` `audit.csv` | CSV for a spreadsheet; payments take `from` and `to`, the audit log takes the same filters as below |
+| `GET /api/admin` | Database size, row counts and schema version, the last automatic run, backups, reminder rules and security status |
+| `GET POST /api/admin/backups`, `GET DELETE /api/admin/backups/:name` | List backups, take one now, download or delete one |
+| `POST /api/admin/integrity` | Ask SQLite to verify the whole file |
+| `POST /api/admin/reminders/pause` `resume` | Hold every reminder, or send them again |
 | `GET PUT /api/admin/profile` | The business profile printed on invoices: name, address, email, tax number, payment instructions, default terms and currency, number prefix and next number |
 | `GET /api/admin/audit` | The audit log, newest first: filter with `area`, `action`, `who`, `q`, `from`, `to`; page with `offset` and `limit` |
 | `GET /healthz` | 200 while the database answers and the automation is running, 503 otherwise |
@@ -112,7 +116,7 @@ Amounts are in minor units (`125000` is 1,250.00) and dates are `YYYY-MM-DD`. Er
 Sources/RemitCore   Money, dates, the ledger, automation, bank matching, reports, the API
 Sources/remit       Command line, the HTTP server, and the console (HTML, CSS, JavaScript)
 Sources/CSQLite     Module map for the system SQLite library
-Tests               120 tests
+Tests               130 tests
 ```
 
 `RemitCore` has no knowledge of sockets or files beyond its database, and takes its clock and mailer as parameters, which is what lets the tests move time forward a day at a time and check exactly which reminders went out.

@@ -1,0 +1,255 @@
+import Foundation
+
+/// What the running server knows about itself, for the admin page. None of it is secret:
+/// the access key is reported only as set or not set.
+public struct ServerInfo: Sendable {
+    /// The folder that holds the database, or nil when there is none (an in-memory ledger in a test).
+    public var dataDirectory: String?
+    public var host: String
+    public var port: Int
+    public var requestLog: Bool
+    public init(dataDirectory: String? = nil, host: String = "127.0.0.1", port: Int = 7900, requestLog: Bool = false) {
+        self.dataDirectory = dataDirectory; self.host = host; self.port = port; self.requestLog = requestLog
+    }
+}
+
+public struct TableCount: Codable, Equatable, Sendable {
+    public var name: String
+    public var rows: Int64
+}
+
+public struct DataStatus: Codable, Equatable, Sendable {
+    public var schemaVersion: Int64
+    /// The version this build expects. The two differ only if a migration has not run.
+    public var expectedSchemaVersion: Int64
+    public var sizeBytes: Int64
+    public var sqliteVersion: String
+    public var counts: [TableCount]
+    /// When recurring invoices and reminders last ran; nil before the first run.
+    public var lastRun: Int64?
+    public var health: Health
+    public var now: Int64
+}
+
+public struct IntegrityReport: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var problems: [String]
+    public var checkedAt: Int64
+}
+
+public struct BackupFile: Codable, Equatable, Sendable {
+    public var name: String
+    public var sizeBytes: Int64
+    public var createdAt: Int64
+}
+
+public struct RuleStatus: Codable, Equatable, Sendable {
+    public var rule: ReminderRule
+    public var sent: Int64
+    public var failed: Int64
+    public var lastSentAt: Int64?
+}
+
+public struct AutomationStatus: Codable, Equatable, Sendable {
+    public var remindersPaused: Bool
+    public var pausedAt: Int64?
+    public var rules: [RuleStatus]
+    /// Issued invoices still owed: the ones reminders exist for.
+    public var unpaidInvoices: Int64
+    /// Of those, how many have their own reminders on hold until a promised date.
+    public var heldInvoices: Int64
+    public var activeSchedules: Int64
+    public var nextScheduledInvoice: Day?
+    public var lastRun: Int64?
+    public var health: Health
+}
+
+public struct SecurityStatus: Codable, Equatable, Sendable {
+    /// Whether an access key is required. The key itself is never reported.
+    public var accessKey: Bool
+    public var host: String
+    public var port: Int
+    public var loopbackOnly: Bool
+    public var contentPolicy: String
+    public var requestLog: Bool
+    public var emailSimulated: Bool
+}
+
+extension Ledger {
+    // MARK: Data
+
+    public func dataStatus() throws -> DataStatus {
+        try locked {
+            let tables = [("Customers", "customers"), ("Invoices", "invoices"), ("Invoice lines", "invoice_lines"), ("Payments", "payments"),
+                          ("Recurring schedules", "schedules"), ("Reminder rules", "reminder_rules"), ("Messages in the outbox", "outbox"),
+                          ("Bank deposits", "bank_lines"), ("Learned payers", "payer_aliases"), ("Audit entries", "audit_log")]
+            let version = try db.one("SELECT sqlite_version() AS v")?.text("v") ?? ""
+            return DataStatus(
+                schemaVersion: try db.scalar("PRAGMA user_version"), expectedSchemaVersion: Ledger.schemaVersion,
+                sizeBytes: try db.scalar("PRAGMA page_count") * (try db.scalar("PRAGMA page_size")), sqliteVersion: version,
+                counts: try tables.map { TableCount(name: $0.0, rows: try db.scalar("SELECT COUNT(*) FROM \($0.1)")) },
+                lastRun: lastTick, health: health(), now: now)
+        }
+    }
+
+    /// Asks SQLite to read every page and index and confirm they agree, then looks for rows that point at
+    /// something that no longer exists. Slow on a very large file, harmless on any.
+    public func integrityCheck() throws -> IntegrityReport {
+        try locked {
+            var problems = try db.query("PRAGMA integrity_check(20)").compactMap { $0.values.values.first }.compactMap { value -> String? in
+                if case .text(let line) = value, line != "ok" { return line }
+                return nil
+            }
+            for row in try db.query("PRAGMA foreign_key_check").prefix(20) {
+                problems.append("a row in \(row.text("table")) refers to a missing row in \(row.text("parent"))")
+            }
+            return IntegrityReport(ok: problems.isEmpty, problems: problems, checkedAt: now)
+        }
+    }
+
+    // MARK: Backups
+
+    /// "remit-20260314-093000.sqlite": the moment the copy was taken, in UTC, so the names sort by age.
+    static func backupName(at epoch: Int64) -> String {
+        "remit-" + timestamp(epoch).filter { $0.isNumber || $0 == "T" }.replacingOccurrences(of: "T", with: "-") + ".sqlite"
+    }
+
+    /// The moment a backup's name records, or nil for any other file name. Only names of exactly this shape are
+    /// ever opened or deleted through the API, so a name cannot reach outside the backups folder.
+    static func backupTime(_ name: String) -> Int64? {
+        let bytes = Array(name.utf8)
+        guard name.hasPrefix("remit-"), name.hasSuffix(".sqlite"), bytes.count >= 28, bytes.count <= 30 else { return nil }
+        let stamp = bytes[6..<21]
+        guard stamp.enumerated().allSatisfy({ $0.offset == 8 ? $0.element == 45 : ($0.element >= 48 && $0.element <= 57) }) else { return nil }
+        // An optional "-2" to "-9" tells apart two copies taken in the same second.
+        let extra = bytes[21..<(bytes.count - 7)]
+        guard extra.isEmpty || (extra.count == 2 && extra.first == 45 && extra.last! >= 50 && extra.last! <= 57) else { return nil }
+        let digits = String(decoding: stamp, as: UTF8.self)
+        let part = { (from: Int, length: Int) -> Int in
+            let start = digits.index(digits.startIndex, offsetBy: from)
+            return Int(digits[start..<digits.index(start, offsetBy: length)]) ?? 0
+        }
+        guard let day = Day(String(format: "%04d-%02d-%02d", part(0, 4), part(4, 2), part(6, 2))),
+              part(9, 2) < 24, part(11, 2) < 60, part(13, 2) < 60 else { return nil }
+        return Int64(day.n) * 86_400 + Int64(part(9, 2) * 3600 + part(11, 2) * 60 + part(13, 2))
+    }
+
+    private static func fileSize(_ path: String) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value ?? 0
+    }
+
+    /// The backups in a folder, newest first. Other files there are not listed.
+    public static func backups(in folder: String) -> [BackupFile] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+        return names.compactMap { name in backupTime(name).map { BackupFile(name: name, sizeBytes: fileSize(folder + "/" + name), createdAt: $0) } }
+            .sorted { ($0.createdAt, $0.name.count, $0.name) > ($1.createdAt, $1.name.count, $1.name) }     // "-2" is later than none
+    }
+
+    /// Writes a complete copy of the books into `folder` under a name made from the time, and notes it in the audit log.
+    /// The copy holds everything up to the moment it was taken; the note about it is therefore in the live books only.
+    @discardableResult
+    public func takeBackup(in folder: String) throws -> BackupFile {
+        try locked {
+            do { try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) } catch {
+                throw RemitError.conflict("the backups folder cannot be created: \(error.localizedDescription)")
+            }
+            let base = Ledger.backupName(at: now)
+            var name = base
+            var n = 2
+            while FileManager.default.fileExists(atPath: folder + "/" + name) {
+                guard n <= 9 else { throw RemitError.conflict("a backup was taken a moment ago; try again in a second") }
+                name = String(base.dropLast(7)) + "-\(n).sqlite"
+                n += 1
+            }
+            let path = folder + "/" + name
+            do { try backup(to: path) } catch let e as RemitError { throw e } catch {
+                try? FileManager.default.removeItem(atPath: path)
+                throw RemitError.conflict("the backup could not be written: \(error)")
+            }
+            let file = BackupFile(name: name, sizeBytes: Ledger.fileSize(path), createdAt: now)
+            do { try noteBackup(name: name, sizeBytes: file.sizeBytes) } catch {
+                try? FileManager.default.removeItem(atPath: path)      // a copy nobody can account for is not kept
+                throw error
+            }
+            return file
+        }
+    }
+
+    /// Records in the audit log that a copy of the books was written.
+    public func noteBackup(name: String, sizeBytes: Int64) throws {
+        try write { try audit("backup.taken", label: name, "A complete copy of the books was written (\(Ledger.size(sizeBytes)))") }
+    }
+
+    public func deleteBackup(_ name: String, in folder: String) throws {
+        try locked {
+            let path = folder + "/" + name
+            guard Ledger.backupTime(name) != nil, FileManager.default.fileExists(atPath: path) else { throw RemitError.notFound("no backup named \(name)") }
+            let size = Ledger.fileSize(path)
+            try write {
+                try audit("backup.deleted", label: name, "Backup deleted (\(Ledger.size(size)))")
+                // Last, inside the transaction: if the file cannot be removed, the note about it is not kept either.
+                do { try FileManager.default.removeItem(atPath: path) } catch {
+                    throw RemitError.conflict("\(name) could not be deleted: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    /// "812 KB", "3.4 MB".
+    static func size(_ bytes: Int64) -> String {
+        if bytes < 1024 { return "\(bytes) bytes" }
+        if bytes < 1024 * 1024 { return "\((bytes + 512) / 1024) KB" }
+        return String(format: "%.1f MB", Double(bytes) / 1_048_576)
+    }
+
+    // MARK: Automation
+
+    /// When every reminder was put on hold, or nil while they are being sent.
+    public var remindersPausedAt: Int64? {
+        locked { (try? db.one("SELECT value FROM settings WHERE key = 'reminders_paused'")).flatMap { Int64($0.text("value")) } }
+    }
+
+    /// Stops or restarts every reminder at once. Invoices stay overdue in every report and recurring invoices
+    /// are still created: only the chasing stops. When reminders resume, each invoice gets its latest one, not the backlog.
+    @discardableResult
+    public func setRemindersPaused(_ paused: Bool) throws -> AutomationStatus {
+        try write {
+            let since = remindersPausedAt
+            if paused, since == nil {
+                try db.run("INSERT INTO settings(key, value) VALUES('reminders_paused', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [.text(String(now))])
+                try audit("reminder.paused_all", label: "All reminders", "Every reminder put on hold", before: "sending", after: "paused")
+            } else if !paused, let since {
+                try db.run("DELETE FROM settings WHERE key = 'reminders_paused'")
+                try audit("reminder.resumed_all", label: "All reminders", "Reminders are being sent again", before: "paused since \(Ledger.timestamp(since))", after: "sending")
+            }
+            return try automationStatus()
+        }
+    }
+
+    public func automationStatus() throws -> AutomationStatus {
+        try locked {
+            let today = self.today
+            var tallies: [Int64: (sent: Int64, failed: Int64, last: Int64?)] = [:]
+            for r in try db.query("SELECT rule_id, outcome, COUNT(*) AS n, MAX(at) AS last FROM reminders_sent GROUP BY rule_id, outcome") {
+                var t = tallies[r.int("rule_id")] ?? (0, 0, nil)
+                switch r.text("outcome") {
+                case "sent": t.sent += r.int("n"); t.last = max(t.last ?? 0, r.int("last"))
+                case "failed": t.failed += r.int("n")
+                default: break
+                }
+                tallies[r.int("rule_id")] = t
+            }
+            let paused = remindersPausedAt
+            return AutomationStatus(
+                remindersPaused: paused != nil, pausedAt: paused,
+                rules: try reminderRules().map { RuleStatus(rule: $0, sent: tallies[$0.id]?.sent ?? 0, failed: tallies[$0.id]?.failed ?? 0, lastSentAt: tallies[$0.id]?.last) },
+                unpaidInvoices: try db.scalar("SELECT COUNT(*) FROM invoices WHERE status = 'open' AND sent_at IS NOT NULL"),
+                heldInvoices: try db.scalar("SELECT COUNT(*) FROM invoices WHERE status = 'open' AND remind_after > ?", [.of(today)]),
+                activeSchedules: try db.scalar("SELECT COUNT(*) FROM schedules s JOIN customers c ON c.id = s.customer_id WHERE s.active = 1 AND c.archived = 0"),
+                nextScheduledInvoice: try db.one("SELECT MIN(s.next_day) AS d FROM schedules s JOIN customers c ON c.id = s.customer_id WHERE s.active = 1 AND c.archived = 0")?.optDay("d"),
+                lastRun: lastTick, health: health())
+        }
+    }
+
+    var emailIsSimulated: Bool { mailer is SimulatedMailer }
+}
