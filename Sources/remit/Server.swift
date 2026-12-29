@@ -139,8 +139,8 @@ final class Server: @unchecked Sendable {
     }
 
     private static let reasons = [200: "OK", 201: "Created", 304: "Not Modified", 400: "Bad Request", 401: "Unauthorized",
-                                  404: "Not Found", 405: "Method Not Allowed", 409: "Conflict", 411: "Length Required",
-                                  413: "Content Too Large", 431: "Request Header Fields Too Large", 500: "Internal Server Error"]
+                                  403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 409: "Conflict", 411: "Length Required",
+                                  413: "Content Too Large", 429: "Too Many Requests", 431: "Request Header Fields Too Large", 500: "Internal Server Error", 503: "Service Unavailable"]
 
     private func send(_ client: Int32, _ response: HTTPResponse) {
         var head = "HTTP/1.1 \(response.status) \(Server.reasons[response.status] ?? "OK")\r\n"

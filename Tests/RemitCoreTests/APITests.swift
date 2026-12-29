@@ -116,6 +116,18 @@ import Testing
         #expect(try w.reload(inv).state == "paid")
     }
 
+    @Test func aLocalServerOnlyAnswersToItsOwnName() {
+        #expect(HostGuard.allows(header: "127.0.0.1:7900", boundTo: "127.0.0.1"))
+        #expect(HostGuard.allows(header: "localhost:7900", boundTo: "127.0.0.1"))
+        #expect(HostGuard.allows(header: "LOCALHOST", boundTo: "localhost"))
+        #expect(!HostGuard.allows(header: "evil.example:7900", boundTo: "127.0.0.1"))
+        #expect(!HostGuard.allows(header: "127.0.0.1.evil.example", boundTo: "127.0.0.1"))
+        #expect(!HostGuard.allows(header: nil, boundTo: "127.0.0.1"))
+        #expect(!HostGuard.allows(header: "", boundTo: "localhost"))
+        // Bound to a public address, the name is whatever the proxy in front uses.
+        #expect(HostGuard.allows(header: "billing.example.com", boundTo: "0.0.0.0"))
+    }
+
     @Test func theDemoReplaysCleanly() throws {
         let w = try World("2026-12-27")
         try Demo.seed(w.ledger)

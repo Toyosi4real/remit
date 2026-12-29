@@ -23,6 +23,21 @@ public struct HTTPResponse: Sendable {
     public var text: String { String(decoding: body, as: UTF8.self) }
 }
 
+/// A page on any website can ask the browser to call http://127.0.0.1:7900, and by pointing its own domain
+/// at 127.0.0.1 it could read the answer too. A server bound to this machine therefore only answers
+/// requests addressed to this machine by name.
+public enum HostGuard {
+    public static func isLoopback(_ host: String) -> Bool { host == "localhost" || host.hasPrefix("127.") }
+
+    /// `header` is the request's Host header; `bound` is the address the server listens on.
+    public static func allows(header: String?, boundTo bound: String) -> Bool {
+        guard isLoopback(bound) else { return true }      // a public address is reached by whatever name its proxy uses
+        guard var name = header?.lowercased(), !name.isEmpty else { return false }
+        if let colon = name.lastIndex(of: ":"), name[name.index(after: colon)...].allSatisfy(\.isNumber) { name = String(name[..<colon]) }
+        return name == "localhost" || name == bound || name == "127.0.0.1"
+    }
+}
+
 /// The HTTP surface, as a plain function from request to response so it can be tested without a socket.
 public final class API: Sendable {
     public let ledger: Ledger

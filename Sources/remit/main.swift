@@ -119,10 +119,14 @@ func run() -> Never {
         "/invoice.css": ("text/css; charset=utf-8", PackageResources.invoice_css),
     ]
     let assetDir = uiDir
+    let boundHost = host
 
     let server: Server
     do {
         server = try Server(host: host, port: port) { request in
+            guard HostGuard.allows(header: request.headers["host"], boundTo: boundHost) else {
+                return HTTPResponse(status: 403, contentType: "text/plain; charset=utf-8", body: Data("this server only answers to localhost\n".utf8))
+            }
             if let response = api.handle(request) { return response }
             guard request.method == "GET" || request.method == "HEAD" else {
                 return HTTPResponse(status: 405, contentType: "text/plain; charset=utf-8", body: Data("method not allowed\n".utf8))
