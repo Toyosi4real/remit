@@ -49,6 +49,13 @@ public final class Ledger: @unchecked Sendable {
         }
     }
 
+    /// Writes a complete, consistent copy of the books to a new file. Safe while a server is running:
+    /// SQLite takes the copy from a single read snapshot.
+    public func backup(to path: String) throws {
+        guard !FileManager.default.fileExists(atPath: path) else { throw RemitError.conflict("\(path) already exists") }
+        try locked { try db.exec("VACUUM INTO '\(path.replacingOccurrences(of: "'", with: "''"))'") }
+    }
+
     /// Saves settings that are already known to be valid.
     func storeSettings(_ s: Settings) throws {
         let json = String(decoding: try JSONEncoder().encode(s), as: UTF8.self)

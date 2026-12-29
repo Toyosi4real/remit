@@ -12,6 +12,7 @@ remit \(Remit.version): invoicing that chases its own payments
 
 Usage:
   remit serve [--port 7900] [--host 127.0.0.1] [--data ./remit-data] [--key SECRET] [--demo]
+  remit backup [--data ./remit-data] --out FILE
   remit version
 
 Options:
@@ -28,6 +29,36 @@ func fail(_ message: String, code: Int32) -> Never {
     exit(code)
 }
 
+/// `remit backup`: copy the books to one file, whether or not a server is running on them.
+func backup(_ args: [String]) -> Never {
+    var dataDir = "./remit-data"
+    var out: String?
+    var i = 0
+    while i < args.count {
+        guard i + 1 < args.count else { fail("\(args[i]) needs a value", code: 2) }
+        switch args[i] {
+        case "--data": dataDir = args[i + 1]
+        case "--out": out = args[i + 1]
+        default: fail("unknown option “\(args[i])”. Run “remit help”.", code: 2)
+        }
+        i += 2
+    }
+    guard let out else { fail("backup needs --out FILE", code: 2) }
+    let source = dataDir + "/remit.sqlite"
+    guard FileManager.default.fileExists(atPath: source) else { fail("there is no database in \(dataDir)", code: 1) }
+    do {
+        let ledger = try Ledger(path: source)
+        try ledger.backup(to: out)
+        let size = (try? FileManager.default.attributesOfItem(atPath: out)[.size] as? Int) ?? 0
+        print("remit: \(try ledger.invoices().count) invoices copied to \(out) (\(size / 1024) KB)")
+        exit(0)
+    } catch let error as RemitError {
+        fail(error.message, code: 1)
+    } catch {
+        fail("backup failed: \(error)", code: 1)
+    }
+}
+
 func run() -> Never {
     var args = Array(CommandLine.arguments.dropFirst())
     guard let command = args.first else { print(usage); exit(2) }
@@ -42,6 +73,8 @@ func run() -> Never {
         exit(0)
     case "serve":
         break
+    case "backup":
+        backup(args)
     default:
         fail("unknown command “\(command)”. Run “remit help”.", code: 2)
     }

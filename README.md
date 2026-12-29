@@ -35,8 +35,11 @@ Open http://127.0.0.1:7900. `--demo` fills an empty database with seven months o
 
 ```
 remit serve [--port 7900] [--host 127.0.0.1] [--data ./remit-data] [--key SECRET] [--demo]
+remit backup [--data ./remit-data] --out FILE
 remit version
 ```
+
+`remit backup --out books.sqlite` writes a consistent copy of the database to one file, and is safe to run while the server is up. To restore, stop the server and put that file in the data folder as `remit.sqlite`.
 
 `--key` requires an access key for the console and the API; set `REMIT_KEY` instead to keep it out of the process list. Customer invoice links stay open so customers can read what they owe. Remit listens on 127.0.0.1 unless told otherwise, and refuses any other address without a key; put it behind a TLS proxy before exposing it.
 

@@ -51,6 +51,25 @@ import Testing
     }
 }
 
+@Suite struct BackupTests {
+    @Test func aBackupIsACompleteSecondCopy() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("remit-test-" + UUID().uuidString).path
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let live = try Ledger(path: dir + "/remit.sqlite")
+        let c = try live.createCustomer(.init(name: "Acme Ltd", email: "ap@acme.example"))
+        let d = try live.createInvoice(.init(customerId: c.id, lines: [LineInput(description: "Work", qtyMilli: 1000, unitMinor: 12_345, taxBp: 0)]))
+        let sent = try live.sendInvoice(d.invoice.id).invoice
+        try live.backup(to: dir + "/copy's.sqlite")                 // a quote in the name must not break the statement
+        #expect(failure { try live.backup(to: dir + "/copy's.sqlite") }?.kind == .conflict)
+        try live.recordPayment(sent.id, .init(amount: 12_345))      // after the copy: must not appear in it
+        let copy = try Ledger(path: dir + "/copy's.sqlite")
+        let restored = try copy.invoices()
+        #expect(restored.count == 1 && restored[0].number == sent.number && restored[0].total == 12_345 && restored[0].paid == 0)
+        #expect(try copy.customers().map(\.customer.name) == ["Acme Ltd"])
+    }
+}
+
 @Suite struct InvoiceTests {
     @Test func aDraftHasNoNumberAndIssuingGivesTheNext() throws {
         let w = try World()
