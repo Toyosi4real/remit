@@ -115,6 +115,11 @@ func run() -> Never {
         key = fromEnvironment
     }
 
+    // The key is the only thing between the network and the books, so it has to be too long to guess.
+    if let key, key.count < 16 {
+        fail("the access key must be at least 16 characters; try: openssl rand -hex 16", code: 2)
+    }
+
     // Anyone who can reach the port can read every invoice, so an open address needs a key.
     if !HostGuard.isLoopback(host), key == nil {
         fail("refusing to listen on \(host) without an access key: pass --key or set REMIT_KEY", code: 2)
