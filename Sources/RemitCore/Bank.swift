@@ -386,6 +386,8 @@ extension Ledger {
                 throw RemitError.invalid("no row could be read. " + result.errors.prefix(3).joined(separator: "; "))
             }
             try db.run("UPDATE bank_imports SET added = ?, duplicates = ? WHERE id = ?", [.of(result.added), .of(result.duplicates), .int(importId)])
+            try audit("bank.imported", id: importId, label: String(name.prefix(200)),
+                      "Statement imported: \(result.added) deposit\(result.added == 1 ? "" : "s") added, \(result.duplicates) already imported, \(result.skippedDebits) payment\(result.skippedDebits == 1 ? "" : "s") out ignored")
             if autoMatch { result.autoMatched = try self.autoMatch() }
             return result
         }
@@ -470,6 +472,11 @@ extension Ledger {
             let line = try bankLine(id)
             if ignored, line.allocated > 0 { throw RemitError.conflict("this deposit has payments recorded against it; remove them first") }
             try db.run("UPDATE bank_lines SET ignored = ? WHERE id = ?", [.of(ignored), .int(id)])
+            if ignored != (line.state == "ignored") {
+                try audit(ignored ? "bank.ignored" : "bank.restored", id: id, label: Ledger.clip(line.description.isEmpty ? "Deposit" : line.description, 80),
+                          "Deposit of \(Money.display(line.amount, currency: line.currency)) on \(line.day.long) " + (ignored ? "set aside as not a customer payment" : "put back for matching"),
+                          before: ignored ? "to review" : "ignored", after: ignored ? "ignored" : "to review")
+            }
             return try bankLine(id)
         }
     }
@@ -481,12 +488,19 @@ extension Ledger {
         var customers = Set<Int64>()
         for id in invoices { customers.insert(try invoiceRow(id).int("customer_id")) }
         guard customers.count == 1, let customerId = customers.first else { return }     // a deposit shared by two customers teaches nothing
-        guard Matcher.nameScore(name: try customer(customerId).name, description: description) < 0.5 else { return }
+        let name = try customer(customerId).name
+        guard Matcher.nameScore(name: name, description: description) < 0.5 else { return }
+        let known = try db.one("SELECT a.customer_id, c.name FROM payer_aliases a JOIN customers c ON c.id = a.customer_id WHERE a.key = ?", [.text(key)])
         try db.run("""
             INSERT INTO payer_aliases(key, customer_id, uses, learned_at) VALUES(?, ?, 1, ?)
             ON CONFLICT(key) DO UPDATE SET uses = CASE WHEN customer_id = excluded.customer_id THEN uses + 1 ELSE 1 END,
               customer_id = excluded.customer_id, learned_at = excluded.learned_at
             """, [.text(key), .int(customerId), .int(now)])
+        // Seeing the same payer again for the same customer teaches nothing new, so it is not worth a line.
+        if known?.int("customer_id") != customerId {
+            try audit("payer.learned", id: customerId, label: key, "Deposits from this payer are now matched to \(name)",
+                      before: known.map { $0.text("name") } ?? "unknown payer", after: name)
+        }
     }
 
     public func learnedPayers() throws -> [LearnedPayer] {
@@ -501,8 +515,12 @@ extension Ledger {
 
     public func forgetPayer(_ id: Int64) throws {
         try write {
-            guard try db.scalar("SELECT COUNT(*) FROM payer_aliases WHERE id = ?", [.int(id)]) == 1 else { throw RemitError.notFound("not found") }
+            guard let known = try db.one("SELECT a.key, a.customer_id, c.name FROM payer_aliases a JOIN customers c ON c.id = a.customer_id WHERE a.id = ?", [.int(id)]) else {
+                throw RemitError.notFound("not found")
+            }
             try db.run("DELETE FROM payer_aliases WHERE id = ?", [.int(id)])
+            try audit("payer.forgotten", id: known.int("customer_id"), label: known.text("key"), "No longer matched to \(known.text("name")) automatically",
+                      before: known.text("name"), after: "unknown payer")
         }
     }
 
@@ -510,7 +528,7 @@ extension Ledger {
     /// deposit is judged against what is still owed, not against a stale list.
     @discardableResult
     public func autoMatch() throws -> Int {
-        try write {
+        try acting(as: "automation") { try write {
             var matched = 0
             for row in try db.query("SELECT id FROM bank_lines WHERE ignored = 0 ORDER BY day, id") {
                 let line = try bankLine(row.int("id"))
@@ -520,6 +538,6 @@ extension Ledger {
                 matched += 1
             }
             return matched
-        }
+        } }
     }
 }

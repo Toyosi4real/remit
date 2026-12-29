@@ -152,6 +152,8 @@ extension Ledger {
                       .int(c.totals.subtotal), .int(c.totals.discount), .int(c.totals.tax), .int(c.totals.total), .text(c.po)])
             try writeLines(id, c)
             try log(id, "created", scheduleId == nil ? "Draft created" : "Draft created by a recurring schedule")
+            try audit("invoice.created", id: id, label: "Draft",
+                      "Draft for \(c.customer.name), \(Money.display(c.totals.total, currency: c.customer.currency))" + (scheduleId == nil ? "" : ", from a recurring schedule"))
             return try detail(try invoiceRow(id))
         }
     }
@@ -171,6 +173,10 @@ extension Ledger {
                       .int(c.discount.value), .text(c.notes), .int(c.totals.subtotal), .int(c.totals.discount),
                       .int(c.totals.tax), .int(c.totals.total), .text(c.po), .int(id)])
             try writeLines(id, c)
+            let currency = row.text("currency")
+            try audit("invoice.edited", id: id, label: "Draft", "Draft for \(c.customer.name) edited",
+                      before: "\(row.text("customer_name")), \(Money.display(row.int("total"), currency: currency)), due \(row.day("due_day"))",
+                      after: "\(c.customer.name), \(Money.display(c.totals.total, currency: c.customer.currency)), due \(c.due)")
             return try detail(try invoiceRow(id))
         }
     }
@@ -183,6 +189,8 @@ extension Ledger {
             }
             try db.run("DELETE FROM events WHERE invoice_id = ?", [.int(id)])
             try db.run("DELETE FROM invoices WHERE id = ?", [.int(id)])
+            try audit("invoice.deleted", id: id, label: "Draft",
+                      "Draft for \(row.text("customer_name")) deleted, \(Money.display(row.int("total"), currency: row.text("currency")))")
         }
     }
 
@@ -211,6 +219,7 @@ extension Ledger {
             try storeSettings(s)
             try db.run("UPDATE invoices SET status = 'open', number = ?, sent_at = ? WHERE id = ?", [.text(number), .int(now), .int(id)])
             try log(id, "issued", "Issued as \(number)")
+            var delivery = "not emailed"
             if deliver {
                 let inv = invoice(from: try invoiceRow(id), today: today)
                 let ok = try mail(to: customer.email,
@@ -218,7 +227,11 @@ extension Ledger {
                                   body: Template.render(Ledger.invoiceEmail, fields(inv, customer)),
                                   kind: "invoice", invoiceId: id)
                 try log(id, ok ? "emailed" : "email_failed", ok ? "Emailed to \(customer.email)" : "Email to \(customer.email) failed")
+                delivery = ok ? "emailed to \(customer.email)" : "email to \(customer.email) failed"
             }
+            try audit("invoice.sent", id: id, label: number,
+                      "Issued to \(customer.name) for \(Money.display(row.int("total"), currency: row.text("currency"))), due \(row.day("due_day").long), \(delivery)",
+                      before: "draft", after: "sent")
             return try detail(try invoiceRow(id))
         }
     }
@@ -253,10 +266,14 @@ extension Ledger {
                 guard until.n - today.n <= 90 else { throw RemitError.invalid("reminders can be paused for at most 90 days") }
                 try db.run("UPDATE invoices SET remind_after = ? WHERE id = ?", [.of(until), .int(id)])
                 try log(id, "reminders_paused", "Reminders paused until \(until.long)")
+                try audit("reminder.paused", id: id, label: label(row), "Reminders for \(row.text("customer_name")) paused until \(until.long)",
+                          before: row.optDay("remind_after").flatMap { $0 > today ? "paused until \($0.long)" : nil } ?? "sending", after: "paused until \(until.long)")
             } else {
                 guard row.optDay("remind_after").map({ $0 > today }) == true else { return try detail(row) }
                 try db.run("UPDATE invoices SET remind_after = NULL WHERE id = ?", [.int(id)])
                 try log(id, "reminders_resumed", "Reminders resumed")
+                try audit("reminder.resumed", id: id, label: label(row), "Reminders for \(row.text("customer_name")) resumed",
+                          before: "paused until \(row.day("remind_after").long)", after: "sending")
             }
             return try detail(try invoiceRow(id))
         }
@@ -273,6 +290,9 @@ extension Ledger {
             }
             try db.run("UPDATE invoices SET status = 'void', voided_at = ? WHERE id = ?", [.int(now), .int(id)])
             try log(id, "voided", "Voided")
+            try audit("invoice.voided", id: id, label: label(row),
+                      "Voided: \(row.text("customer_name")) no longer owes \(Money.display(row.int("total"), currency: row.text("currency")))",
+                      before: invoice(from: row, today: today).state, after: "void")
             return try detail(try invoiceRow(id))
         }
     }
@@ -311,6 +331,10 @@ extension Ledger {
             try db.run("INSERT INTO payments(invoice_id, amount, day, method, reference, bank_line_id, created_at) VALUES(?,?,?,?,?,?,?)",
                        [.int(invoiceId), .int(input.amount), .of(day), .text(method), .text(reference), .of(bankLineId), .int(now)])
             try log(invoiceId, "payment", "Payment of \(Money.display(input.amount, currency: currency)) recorded")
+            try audit("payment.recorded", id: invoiceId, label: label(row),
+                      "\(Money.display(input.amount, currency: currency)) from \(row.text("customer_name")) by \(method.isEmpty ? "unknown method" : method)"
+                        + (bankLineId == nil ? "" : ", matched from a bank statement"),
+                      before: "\(Money.display(balance, currency: currency)) owed", after: "\(Money.display(balance - input.amount, currency: currency)) owed")
             try settle(invoiceId)
             return try detail(try invoiceRow(invoiceId))
         }
@@ -326,6 +350,9 @@ extension Ledger {
                        [.int(paid), .int(now), .of(sums.optDay("last")), .int(invoiceId)])
             if row.text("status") != "paid" {
                 try log(invoiceId, "paid", "Paid in full")
+                try audit("invoice.paid", id: invoiceId, label: label(row),
+                          "Paid in full by \(row.text("customer_name")): \(Money.display(row.int("total"), currency: row.text("currency")))",
+                          before: invoice(from: row, today: today).state, after: "paid")
                 let customer = try customer(row.int("customer_id"))
                 if settings.sendReceipts, !customer.email.isEmpty {
                     let inv = invoice(from: try invoiceRow(invoiceId), today: today)
@@ -335,7 +362,10 @@ extension Ledger {
             }
         } else {
             try db.run("UPDATE invoices SET paid = ?, status = 'open', paid_at = NULL, paid_day = NULL WHERE id = ?", [.int(paid), .int(invoiceId)])
-            if row.text("status") == "paid" { try log(invoiceId, "reopened", "Reopened: a payment was removed") }
+            if row.text("status") == "paid" {
+                try log(invoiceId, "reopened", "Reopened: a payment was removed")
+                try audit("invoice.reopened", id: invoiceId, label: label(row), "Owed again after a payment was removed", before: "paid", after: "unpaid")
+            }
         }
     }
 
@@ -349,6 +379,12 @@ extension Ledger {
             let row = try invoiceRow(p.int("invoice_id"))
             try db.run("DELETE FROM payments WHERE id = ?", [.int(id)])
             try log(row.int("id"), "payment_removed", "Payment of \(Money.display(p.int("amount"), currency: row.text("currency"))) removed")
+            let owed = row.text("status") == "open" ? row.int("total") - row.int("paid") : 0
+            try audit("payment.removed", id: row.int("id"), label: label(row),
+                      "\(Money.display(p.int("amount"), currency: row.text("currency"))) from \(row.text("customer_name")) removed"
+                        + (p.optInt("bank_line_id") == nil ? "" : "; the bank deposit needs matching again"),
+                      before: "\(Money.display(owed, currency: row.text("currency"))) owed",
+                      after: "\(Money.display(owed + p.int("amount"), currency: row.text("currency"))) owed")
             try settle(row.int("id"))
             return try detail(try invoiceRow(row.int("id")))
         }
@@ -363,6 +399,9 @@ extension Ledger {
             if row.optInt("viewed_at") == nil, row.text("status") == "open" {
                 try db.run("UPDATE invoices SET viewed_at = ? WHERE id = ?", [.int(now), .int(row.int("id"))])
                 try log(row.int("id"), "viewed", "Viewed by the customer")
+                try acting(as: "customer") {
+                    try audit("invoice.viewed", id: row.int("id"), label: label(row), "Opened by \(row.text("customer_name")) for the first time", before: "sent", after: "viewed")
+                }
             }
             return try detail(try invoiceRow(row.int("id")))
         }

@@ -61,7 +61,9 @@ extension Ledger {
                 """, [.int(input.customerId), .text(c.name), .text(input.interval), .of(input.nextDay.civil.day),
                       .of(input.nextDay), .of(input.endDay), .int(c.terms), .of(input.autoSend ?? true), .text(c.lines),
                       .text(discount.kind), .int(discount.value), .text(input.notes ?? ""), .of(input.active ?? true), .int(now)])
-            return try schedule(id)
+            let made = try schedule(id)
+            try audit("schedule.created", id: id, label: c.name, "\(made.customerName) billed \(Money.display(made.amount, currency: made.currency)) \(made.interval), starting \(made.nextDay.long)")
+            return made
         }
     }
 
@@ -79,14 +81,18 @@ extension Ledger {
                 """, [.int(input.customerId), .text(c.name), .text(input.interval), anchor, .of(input.nextDay), .of(input.endDay),
                       .int(c.terms), .of(input.autoSend ?? existing.autoSend), .text(c.lines), .text(discount.kind),
                       .int(discount.value), .text(input.notes ?? ""), .of(input.active ?? existing.active), .int(id)])
-            return try schedule(id)
+            let saved = try schedule(id)
+            let describe = { (s: Schedule) in "\(s.customerName), \(Money.display(s.amount, currency: s.currency)) \(s.interval), next \(s.nextDay), \(s.active ? "active" : "paused")" }
+            try audit("schedule.edited", id: id, label: saved.name, "Recurring schedule edited", before: describe(existing), after: describe(saved))
+            return saved
         }
     }
 
     public func deleteSchedule(_ id: Int64) throws {
         try write {
-            _ = try schedule(id)
+            let s = try schedule(id)
             try db.run("DELETE FROM schedules WHERE id = ?", [.int(id)])
+            try audit("schedule.deleted", id: id, label: s.name, "Recurring schedule for \(s.customerName) deleted after \(s.generated) invoice\(s.generated == 1 ? "" : "s")")
         }
     }
 
@@ -135,6 +141,11 @@ extension Ledger {
 
     private func rule(from r: Row) -> ReminderRule {
         ReminderRule(id: r.int("id"), offsetDays: r.int("offset_days"), subject: r.text("subject"), body: r.text("body"), active: r.bool("active"))
+    }
+
+    /// "3 days before due", "on the due date", "7 days after due".
+    static func when(_ offset: Int64) -> String {
+        offset == 0 ? "on the due date" : "\(abs(offset)) day\(abs(offset) == 1 ? "" : "s") \(offset < 0 ? "before" : "after") due"
     }
 
     public func reminderRules() throws -> [ReminderRule] {
@@ -189,7 +200,9 @@ extension Ledger {
             try check(input, excluding: nil)
             let id = try db.run("INSERT INTO reminder_rules(offset_days, subject, body, active) VALUES(?,?,?,?)",
                                 [.int(input.offsetDays), .text(input.subject.trimmingCharacters(in: .whitespaces)), .text(input.body), .of(input.active ?? true)])
-            return rule(from: try db.one("SELECT * FROM reminder_rules WHERE id = ?", [.int(id)])!)
+            let made = rule(from: try db.one("SELECT * FROM reminder_rules WHERE id = ?", [.int(id)])!)
+            try audit("reminder.rule_added", id: id, label: Ledger.when(made.offsetDays), "Reminder rule added: \(made.subject)", after: made.active ? "on" : "off")
+            return made
         }
     }
 
@@ -203,15 +216,25 @@ extension Ledger {
             try db.run("UPDATE reminder_rules SET offset_days=?, subject=?, body=?, active=? WHERE id=?",
                        [.int(input.offsetDays), .text(input.subject.trimmingCharacters(in: .whitespaces)), .text(input.body),
                         .of(input.active ?? existing.bool("active")), .int(id)])
-            return rule(from: try db.one("SELECT * FROM reminder_rules WHERE id = ?", [.int(id)])!)
+            let old = rule(from: existing), new = rule(from: try db.one("SELECT * FROM reminder_rules WHERE id = ?", [.int(id)])!)
+            let changes = [Ledger.change("timing", Ledger.when(old.offsetDays), Ledger.when(new.offsetDays)), Ledger.change("subject", old.subject, new.subject),
+                           Ledger.change("message", old.body, new.body), Ledger.change("state", old.active ? "on" : "off", new.active ? "on" : "off")].compactMap { $0 }
+            if !changes.isEmpty {
+                try audit("reminder.rule_edited", id: id, label: Ledger.when(new.offsetDays), "Reminder rule changed: " + Ledger.list(changes.map(\.field)),
+                          before: changes.map { "\($0.field): \($0.before)" }.joined(separator: "\n"),
+                          after: changes.map { "\($0.field): \($0.after)" }.joined(separator: "\n"))
+            }
+            return new
         }
     }
 
     public func deleteReminderRule(_ id: Int64) throws {
         try write {
+            let existing = try db.one("SELECT * FROM reminder_rules WHERE id = ?", [.int(id)]).map(rule)
             try db.run("DELETE FROM reminder_rules WHERE id = ?", [.int(id)])
-            guard db.changes > 0 else { throw RemitError.notFound("no reminder with id \(id)") }
+            guard db.changes > 0, let existing else { throw RemitError.notFound("no reminder with id \(id)") }
             try db.run("DELETE FROM reminders_sent WHERE rule_id = ?", [.int(id)])
+            try audit("reminder.rule_deleted", id: id, label: Ledger.when(existing.offsetDays), "Reminder rule deleted: \(existing.subject)")
         }
     }
 
@@ -290,9 +313,14 @@ extension Ledger {
             if ok {
                 result.remindersSent += 1
                 try log(inv.id, "reminder", "Reminder sent: \(Template.render(latest.subject, values))")
+                try audit("reminder.sent", id: inv.id, label: inv.number ?? "", "Sent to \(customer.email), \(Ledger.when(latest.offsetDays)): \(Template.render(latest.subject, values))")
             } else {
                 result.remindersFailed += 1
-                if outcome == "failed" { try log(inv.id, "reminder_failed", customer.email.isEmpty ? "Reminder not sent: no email address" : "Reminder could not be delivered") }
+                if outcome == "failed" {
+                    try log(inv.id, "reminder_failed", customer.email.isEmpty ? "Reminder not sent: no email address" : "Reminder could not be delivered")
+                    try audit("reminder.failed", id: inv.id, label: inv.number ?? "",
+                              customer.email.isEmpty ? "Not sent: \(customer.name) has no email address" : "Could not be delivered to \(customer.email) after \(attempts) attempts")
+                }
             }
         }
         return result
@@ -301,11 +329,13 @@ extension Ledger {
     /// One pass of everything that happens on its own: recurring invoices, then reminders.
     @discardableResult
     public func tick() throws -> TickResult {
-        let result = try write {
-            let made = try runSchedules()
-            var result = try runReminders()
-            result.invoicesGenerated = made
-            return result
+        let result = try acting(as: "automation") {
+            try write {
+                let made = try runSchedules()
+                var result = try runReminders()
+                result.invoicesGenerated = made
+                return result
+            }
         }
         locked { lastTick = now }
         return result

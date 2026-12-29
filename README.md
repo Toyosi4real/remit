@@ -12,6 +12,7 @@ It is one self-contained program written in Swift: the ledger, the HTTP server a
 - **Recurring billing.** Weekly, monthly, quarterly or yearly schedules that create the invoice and, if you want, issue and email it. A schedule anchored on the 31st bills on the last day of shorter months and returns to the 31st afterwards.
 - **Reminders.** Rules set by days before or after the due date. When a customer promises a date, pause that invoice's reminders until then. A paid invoice is never chased, and a server that was off for a week sends one message per invoice when it comes back, not four.
 - **Bank matching.** Import a CSV statement and Remit pairs each deposit with the invoices it pays. Certain matches are recorded on their own; the rest wait in a review queue with a score and the reason for it.
+- **Audit log.** Every change that matters is written down with who made it, when, and what it was before and after: an invoice issued, a payment recorded or removed, a reminder sent, a customer or a setting edited. The line is saved in the same transaction as the change, so the log and the books cannot disagree.
 - **Reports.** Aged receivables, billed against collected by month, days sales outstanding, and a cash forecast that shifts each invoice by how late that customer usually pays.
 
 | | |
@@ -55,6 +56,8 @@ Email is simulated: every message is recorded in the outbox on the Reminders pag
 
 **Every change is one transaction.** Recording a payment, updating the balance, writing the history entry and queuing the receipt either all happen or none do. A bank deposit split across three invoices is applied in full or not at all.
 
+**The log cannot drift from the books.** An audit line is written inside the transaction that makes the change. If a deposit split across three invoices fails on the third, the first two payments and their log lines are undone together.
+
 **Dates are civil dates.** An invoice is due on a calendar day in the business's time zone, not at an instant. Remit stores days as day counts and converts from the clock in exactly one place.
 
 ## How deposits are matched
@@ -92,7 +95,8 @@ The console is a client of the same JSON API you can call yourself.
 | `GET POST /api/reminders`, `PUT DELETE /api/reminders/:id`, `POST /api/reminders/preview` | Reminder rules, the outbox, and a message as a customer would read it |
 | `POST /api/bank/import`, `GET /api/bank`, `POST /api/bank/:id/apply` `ignore` `restore`, `GET /api/bank/payers` | Bank statements and learned payers |
 | `GET /api/reports/aging` `cash` `forecast` | Reports |
-| `GET /api/export/invoices.csv` `payments.csv` `aging.csv` | CSV for a spreadsheet; payments take `from` and `to` |
+| `GET /api/export/invoices.csv` `payments.csv` `aging.csv` `audit.csv` | CSV for a spreadsheet; payments take `from` and `to`, the audit log takes the same filters as below |
+| `GET /api/admin/audit` | The audit log, newest first: filter with `area`, `action`, `who`, `q`, `from`, `to`; page with `offset` and `limit` |
 | `GET /healthz` | 200 while the database answers and the automation is running, 503 otherwise |
 
 ```bash
@@ -107,7 +111,7 @@ Amounts are in minor units (`125000` is 1,250.00) and dates are `YYYY-MM-DD`. Er
 Sources/RemitCore   Money, dates, the ledger, automation, bank matching, reports, the API
 Sources/remit       Command line, the HTTP server, and the console (HTML, CSS, JavaScript)
 Sources/CSQLite     Module map for the system SQLite library
-Tests               105 tests
+Tests               115 tests
 ```
 
 `RemitCore` has no knowledge of sockets or files beyond its database, and takes its clock and mailer as parameters, which is what lets the tests move time forward a day at a time and check exactly which reminders went out.

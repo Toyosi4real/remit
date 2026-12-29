@@ -22,6 +22,8 @@ public final class Ledger: @unchecked Sendable {
     private var cachedSettings: Settings?
     /// When recurring invoices and reminders last ran; nil until the first run.
     var lastTick: Int64?
+    /// Who the audit log names for the changes being made right now. Only read or written while the lock is held.
+    var actor = "system"
 
     public init(path: String, clock: Clock = .system, mailer: Mailer = SimulatedMailer()) throws {
         db = try Database(path: path)
@@ -37,6 +39,18 @@ public final class Ledger: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return try body()
+    }
+
+    /// Runs `body` with every change in it attributed to `who` in the audit log: "console" for a person at the
+    /// console or the API, "automation" for the scheduler, "customer" for someone opening their invoice link.
+    /// The lock is held throughout, so no other thread's work is credited to the wrong name.
+    public func acting<T>(as who: String, _ body: () throws -> T) rethrows -> T {
+        try locked {
+            let previous = actor
+            actor = who
+            defer { actor = previous }
+            return try body()
+        }
     }
 
     func write<T>(_ body: () throws -> T) throws -> T {
@@ -92,7 +106,25 @@ public final class Ledger: @unchecked Sendable {
                 """)
             }
         }
+        if version < 5 {
+            // Who changed what, and when. Rows are written in the same transaction as the change they describe,
+            // so the log can never disagree with the books.
+            try db.tx {
+                try db.exec("""
+                CREATE TABLE audit_log(
+                  id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL,
+                  entity TEXT NOT NULL, entity_id INTEGER, label TEXT NOT NULL, summary TEXT NOT NULL,
+                  before TEXT NOT NULL DEFAULT '', after TEXT NOT NULL DEFAULT '');
+                CREATE INDEX audit_entity ON audit_log(entity, id);
+                CREATE INDEX audit_at ON audit_log(at);
+                PRAGMA user_version = 5;
+                """)
+            }
+        }
     }
+
+    /// The newest schema this build knows. A database is brought up to it when it is opened.
+    public static let schemaVersion: Int64 = 5
 
     private func createSchema() throws {
         try db.tx {
@@ -217,6 +249,12 @@ public final class Ledger: @unchecked Sendable {
                 }
             }
             try storeSettings(s)
+            let changes = Ledger.changes(from: current, to: s)
+            if !changes.isEmpty {
+                try audit("settings.changed", label: "Settings", "Changed " + Ledger.list(changes.map(\.field)),
+                          before: changes.map { "\($0.field): \($0.before)" }.joined(separator: "\n"),
+                          after: changes.map { "\($0.field): \($0.after)" }.joined(separator: "\n"))
+            }
             return s
         }
     }
@@ -272,6 +310,7 @@ public final class Ledger: @unchecked Sendable {
             let id = try db.run(
                 "INSERT INTO customers(name, email, address, currency, terms_days, notes, created_at) VALUES(?,?,?,?,?,?,?)",
                 [.text(c.name), .text(c.email), .text(c.address), .text(c.currency), .int(c.terms), .text(c.notes), .int(now)])
+            try audit("customer.created", id: id, label: c.name, "Customer added, billed in \(c.currency) on \(c.terms)-day terms")
             return try customer(id)
         }
     }
@@ -287,6 +326,16 @@ public final class Ledger: @unchecked Sendable {
             }
             try db.run("UPDATE customers SET name=?, email=?, address=?, currency=?, terms_days=?, notes=? WHERE id=?",
                        [.text(c.name), .text(c.email), .text(c.address), .text(c.currency), .int(c.terms), .text(c.notes), .int(id)])
+            let changes: [Change] = [
+                Ledger.change("name", existing.name, c.name), Ledger.change("email", existing.email, c.email),
+                Ledger.change("address", existing.address, c.address), Ledger.change("currency", existing.currency, c.currency),
+                Ledger.change("payment terms", "\(existing.termsDays) days", "\(c.terms) days"), Ledger.change("notes", existing.notes, c.notes),
+            ].compactMap { $0 }
+            if !changes.isEmpty {
+                try audit("customer.edited", id: id, label: c.name, "Changed " + Ledger.list(changes.map(\.field)),
+                          before: changes.map { "\($0.field): \($0.before)" }.joined(separator: "\n"),
+                          after: changes.map { "\($0.field): \($0.after)" }.joined(separator: "\n"))
+            }
             return try customer(id)
         }
     }
@@ -311,18 +360,24 @@ public final class Ledger: @unchecked Sendable {
             let schedules = try db.scalar("SELECT COUNT(*) FROM schedules WHERE customer_id = ?", [.int(id)])
             if invoices == 0 && schedules == 0 {
                 try db.run("DELETE FROM customers WHERE id = ?", [.int(id)])
+                try audit("customer.deleted", id: id, label: c.name, "Customer deleted: they had no invoices")
                 return "deleted"
             }
             try db.run("UPDATE customers SET archived = 1 WHERE id = ?", [.int(id)])
             try db.run("UPDATE schedules SET active = 0 WHERE customer_id = ?", [.int(id)])
+            if !c.archived {
+                try audit("customer.archived", id: id, label: c.name, "Customer archived and their recurring schedules stopped",
+                          before: "active", after: "archived")
+            }
             return "archived"
         }
     }
 
     public func restoreCustomer(_ id: Int64) throws -> Customer {
         try write {
-            _ = try customer(id)
+            let c = try customer(id)
             try db.run("UPDATE customers SET archived = 0 WHERE id = ?", [.int(id)])
+            if c.archived { try audit("customer.restored", id: id, label: c.name, "Customer restored", before: "archived", after: "active") }
             return try customer(id)
         }
     }

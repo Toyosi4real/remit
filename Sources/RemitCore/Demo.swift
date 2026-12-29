@@ -48,6 +48,10 @@ public enum Demo {
     /// engine: schedules generate invoices, reminders go out, payments arrive, and the last week's deposits
     /// come in as a bank statement, with a few left for a person to review.
     public static func seed(_ ledger: Ledger) throws {
+        try ledger.acting(as: "demo") { try replay(ledger) }
+    }
+
+    private static func replay(_ ledger: Ledger) throws {
         var rng = SplitMix(state: 20_260_314)
         let realNow = ledger.now
         var s = Settings()

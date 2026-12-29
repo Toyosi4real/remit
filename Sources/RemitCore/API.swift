@@ -149,7 +149,8 @@ public final class API: Sendable {
                     return fail(401, "an access key is required")
                 }
             }
-            return try dispatch(req.method, route, req)
+            // Everything a request changes is credited to the person at the console.
+            return try ledger.acting(as: "console") { try dispatch(req.method, route, req) }
         } catch let e as RemitError {
             return fail(e.kind == .invalid ? 400 : e.kind == .notFound ? 404 : 409, e.message)
         } catch {
@@ -161,6 +162,16 @@ public final class API: Sendable {
     private func id(_ s: String) throws -> Int64 {
         guard let v = Int64(s), v > 0 else { throw RemitError.notFound("not found") }
         return v
+    }
+
+    private func auditFilter(_ req: HTTPRequest) throws -> AuditFilter {
+        let text = { (name: String) in req.query[name].flatMap { $0.isEmpty ? nil : $0 } }
+        let day = { (name: String) throws -> Day? in
+            guard let raw = text(name) else { return nil }
+            guard let d = Day(raw) else { throw RemitError.invalid("“\(raw)” is not a date (use YYYY-MM-DD)") }
+            return d
+        }
+        return AuditFilter(entity: text("area"), action: text("action"), actor: text("who"), search: text("q"), from: try day("from"), to: try day("to"))
     }
 
     private func dispatch(_ method: String, _ r: [String], _ req: HTTPRequest) throws -> HTTPResponse {
@@ -253,6 +264,14 @@ public final class API: Sendable {
             default: throw RemitError.notFound("not found")
             }
 
+        case ("GET", 2, "admin") where r[1] == "audit":
+            let number = { (name: String, fallback: Int) throws -> Int in
+                guard let raw = req.query[name], !raw.isEmpty else { return fallback }
+                guard let n = Int(raw), n >= 0 else { throw RemitError.invalid("“\(name)” must be a whole number") }
+                return n
+            }
+            return json(try ledger.auditLog(try auditFilter(req), offset: try number("offset", 0), limit: try number("limit", 50)))
+
         case ("GET", 2, "reports"):
             switch r[1] {
             case "aging": return json(try ledger.aging(currency: currency))
@@ -268,6 +287,7 @@ public final class API: Sendable {
             }
             let csv: String
             switch r[1] {
+            case "audit.csv": csv = try ledger.exportAuditCSV(try auditFilter(req))
             case "invoices.csv": csv = try ledger.exportInvoicesCSV()
             case "payments.csv": csv = try ledger.exportPaymentsCSV(from: try day("from"), to: try day("to"))
             case "aging.csv": csv = try ledger.exportAgingCSV(currency: currency)
