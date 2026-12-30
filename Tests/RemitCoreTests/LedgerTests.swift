@@ -373,6 +373,21 @@ import Testing
         #expect(Template.render("{{a}} and {{ b }} and {{c}}", ["a": "1", "b": "2"]) == "1 and 2 and {{c}}")
     }
 
+    @Test func aRuleAddedLaterNeverFollowsAFirmerReminder() throws {
+        let w = try World("2026-03-01")
+        let chased = try w.issued(try w.customer(), due: "2026-03-10")
+        w.go("2026-03-31")                                              // 21 days late: the final reminder goes out
+        #expect(try w.ledger.tick().remindersSent == 1)
+        let fresh = try w.issued(try w.customer("Beta Ltd"), issue: "2026-03-20", due: "2026-04-01")
+        try w.ledger.createReminderRule(.init(offsetDays: 5, subject: "A gentle nudge", body: "Hello"))
+        #expect(try w.ledger.tick().remindersSent == 0)
+        #expect(try w.ledger.tick().remindersSkipped == 0)              // settled once, not every minute
+        #expect(try w.ledger.invoice(chased.id).events.allSatisfy { !$0.detail.contains("gentle") })
+        w.go("2026-04-06")                                              // the new rule still works for everyone else
+        #expect(try w.ledger.tick().remindersSent == 1)
+        #expect(try w.ledger.invoice(fresh.id).events.contains { $0.detail.contains("gentle") })
+    }
+
     @Test func anInactiveRuleIsNotSent() throws {
         let w = try World("2026-03-10")
         try w.issued(try w.customer(), 10_000, due: "2026-03-24")

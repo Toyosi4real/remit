@@ -301,7 +301,8 @@ extension Ledger {
     func runReminders() throws -> TickResult {
         var result = TickResult()
         guard remindersPausedAt == nil else { return result }        // every reminder is on hold from the admin page
-        let rules = try reminderRules().filter(\.active)
+        let allRules = try reminderRules()
+        let rules = allRules.filter(\.active)
         guard !rules.isEmpty else { return result }
         let today = self.today
         let zone = settings.timezone
@@ -319,11 +320,16 @@ extension Ledger {
                 return s.outcome == "retry"
             }
             guard let latest = due.last else { continue }
-            for rule in due.dropLast() {
+            // A rule added or switched on late must not follow a firmer message with a gentler one: once the 21-day
+            // notice has gone out, a new 5-day rule has nothing left to say about this invoice.
+            let furthest = allRules.filter { ["sent", "failed"].contains(state[$0.id]?.outcome) }.map(\.offsetDays).max()
+            let overtaken = furthest.map { latest.offsetDays < $0 } ?? false
+            for rule in overtaken ? due[...] : due.dropLast() {
                 try db.run("INSERT INTO reminders_sent(invoice_id, rule_id, at, outcome) VALUES(?,?,?,'skipped') ON CONFLICT(invoice_id, rule_id) DO UPDATE SET outcome = 'skipped'",
                            [.int(inv.id), .int(rule.id), .int(now)])
                 result.remindersSkipped += 1
             }
+            if overtaken { continue }
             let previous = state[latest.id]
             if let p = previous, now < p.at + 3600 * p.attempts { continue }
             let customer = try customer(inv.customerId)
