@@ -706,6 +706,10 @@ import Testing
         #expect(!paused.active && paused.nextDay == day("2026-03-10") && paused.generated == 0)
         let note = try w.ledger.auditLog(AuditFilter(action: "schedule.paused")).entries
         #expect(note.count == 1 && note[0].actor == "automation" && note[0].summary.contains("notes can be 2,000 characters"))
+        #expect(paused.stoppedBecause == "its invoice could not be created (notes can be 2,000 characters at most)")
+        #expect(try w.ledger.schedule(good.id).stoppedBecause == nil)
+        let fixed = ScheduleInput(customerId: acme.id, name: "Retainer", interval: "monthly", nextDay: day("2026-04-10"), lines: [w.line(1_000)], active: false)
+        #expect(try w.ledger.updateSchedule(bad.id, fixed).stoppedBecause == nil)         // paused by a person now, not stopped
         // The number the failed invoice would have taken was not used up.
         #expect(try w.ledger.invoices().compactMap(\.number).sorted() == [owed.number!, "INV-0002"])
         #expect(try w.ledger.tick() == TickResult())

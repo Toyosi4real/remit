@@ -8,12 +8,18 @@ extension Ledger {
     private func schedule(from r: Row) throws -> Schedule {
         let lines = try JSONDecoder().decode([LineInput].self, from: Data(r.text("lines").utf8))
         let discount = Discount.make(kind: r.text("discount_kind"), value: r.int("discount_value"))
+        var stopped: String?
+        if !r.bool("active"), let last = try db.one("SELECT action, summary FROM audit_log WHERE entity = 'schedule' AND entity_id = ? ORDER BY id DESC LIMIT 1", [r.values["id"]!]),
+           last.text("action") == "schedule.paused" {
+            stopped = last.text("summary").replacingOccurrences(of: "Paused: ", with: "")
+        }
         return Schedule(id: r.int("id"), customerId: r.int("customer_id"), customerName: r.text("customer_name"),
                         name: r.text("name"), interval: r.text("interval"), nextDay: r.day("next_day"),
                         endDay: r.optDay("end_day"), termsDays: r.int("terms_days"), autoSend: r.bool("auto_send"),
                         lines: lines, discount: discount, notes: r.text("notes"), active: r.bool("active"),
                         currency: r.text("currency"), generated: r.int("generated"),
-                        amount: (try? Totals.compute(lines: lines, discount: discount).total) ?? 0)
+                        amount: (try? Totals.compute(lines: lines, discount: discount).total) ?? 0,
+                        stoppedBecause: stopped)
     }
 
     private static let scheduleSelect = "SELECT s.*, c.name AS customer_name, c.currency FROM schedules s JOIN customers c ON c.id = s.customer_id"
@@ -110,7 +116,7 @@ extension Ledger {
             let saved = try schedule(id)
             let describe = { (s: Schedule) in "\(s.customerName), \(Money.display(s.amount, currency: s.currency)) \(s.interval), next \(s.nextDay), \(s.active ? "active" : "paused")" }
             try audit("schedule.edited", id: id, label: saved.name, "Recurring schedule edited", before: describe(existing), after: describe(saved))
-            return saved
+            return try schedule(id)              // read again: being saved is what clears an automatic stop
         }
     }
 

@@ -265,6 +265,8 @@ public struct Schedule: Codable, Equatable, Sendable {
     public var currency: String
     public var generated: Int64
     public var amount: Int64
+    /// Why the schedule was stopped automatically: its invoice could not be created. Nil once someone has saved it again.
+    public var stoppedBecause: String?
 }
 
 public struct ScheduleInput: Codable, Sendable {
