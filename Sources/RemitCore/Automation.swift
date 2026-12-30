@@ -88,11 +88,13 @@ extension Ledger {
             let c = try check(input, existing: existing.nextDay)
             let discount = input.discount ?? .none
             // Moving the next date re-anchors the schedule; leaving it alone keeps the original day of the month.
-            let anchor: SQLValue = input.nextDay == existing.nextDay ? .int(try db.scalar("SELECT anchor FROM schedules WHERE id = ?", [.int(id)])) : .of(input.nextDay.civil.day)
+            // A weekly schedule has no day of the month to keep, so one that stops being weekly takes its next date's.
+            let keep = input.nextDay == existing.nextDay && (existing.interval != "weekly" || input.interval == "weekly")
+            let anchor = keep ? Int(try db.scalar("SELECT anchor FROM schedules WHERE id = ?", [.int(id)])) : input.nextDay.civil.day
             try db.run("""
                 UPDATE schedules SET customer_id=?, name=?, interval=?, anchor=?, next_day=?, end_day=?, terms_days=?, auto_send=?,
                   lines=?, discount_kind=?, discount_value=?, notes=?, active=? WHERE id=?
-                """, [.int(input.customerId), .text(c.name), .text(input.interval), anchor, .of(input.nextDay), .of(input.endDay),
+                """, [.int(input.customerId), .text(c.name), .text(input.interval), .of(anchor), .of(input.nextDay), .of(input.endDay),
                       .int(c.terms), .of(input.autoSend ?? existing.autoSend), .text(c.lines), .text(discount.kind),
                       .int(discount.value), .text(c.notes), .of(input.active ?? existing.active), .int(id)])
             let saved = try schedule(id)

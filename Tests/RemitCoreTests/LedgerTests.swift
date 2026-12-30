@@ -604,6 +604,16 @@ import Testing
         #expect(try w.ledger.schedule(s.id).nextDay == day("2027-03-09"))
     }
 
+    @Test func aWeeklyScheduleMadeMonthlyBillsOnItsNextDate() throws {
+        let w = try World("2026-03-31")
+        let c = try w.customer()
+        let s = try retainer(w, c, next: "2026-03-31", interval: "weekly")
+        _ = try w.ledger.tick()                                          // next is Tuesday 7 April
+        _ = try w.ledger.updateSchedule(s.id, .init(customerId: c.id, name: "Retainer", interval: "monthly", nextDay: day("2026-04-07"), lines: [w.line(1_000)]))
+        w.go("2026-04-07"); _ = try w.ledger.tick()
+        #expect(try w.ledger.schedule(s.id).nextDay == day("2026-05-07"))      // not 31 May, the day the weekly run began
+    }
+
     @Test func canLeaveDraftsForReview() throws {
         let w = try World("2026-03-10")
         _ = try retainer(w, try w.customer(), next: "2026-03-10", auto: false)
