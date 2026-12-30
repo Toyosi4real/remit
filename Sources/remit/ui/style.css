@@ -202,6 +202,8 @@ table.table { width: 100%; border-collapse: collapse; }
 .lines td:last-child { padding-right: 0; }
 .lines .amt { padding-top: 12px; font-weight: 600; }
 .lines input.num { text-align: right; }
+.table th.num, .lines th.num { text-align: right; }
+.lines th.num { padding-right: 6px; }
 .totals { display: grid; gap: 7px; margin-left: auto; width: min(320px, 100%); }
 .totals div { display: flex; justify-content: space-between; gap: 16px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .totals div.grand { color: var(--ink); font: 600 20px var(--display); padding-top: 10px; border-top: 1px solid var(--line); }
