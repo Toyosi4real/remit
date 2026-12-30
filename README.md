@@ -43,7 +43,7 @@ remit version
 
 `remit backup --out books.sqlite` writes a consistent copy of the database to one file, and is safe to run while the server is up. The same copy can be taken from the running server, which keeps them in a `backups` folder inside the data folder, each named for the moment it was taken. To restore, stop the server and put a copy in the data folder as `remit.sqlite`.
 
-`--key` requires an access key for the console and the API; set `REMIT_KEY` instead to keep it out of the process list. Customer invoice links stay open so customers can read what they owe. Remit listens on 127.0.0.1 unless told otherwise, and refuses any other address without a key; put it behind a TLS proxy before exposing it.
+`--key` requires an access key for the console and the API; set `REMIT_KEY` instead to keep it out of the process list. Customer invoice links stay open so customers can read what they owe. Remit listens on 127.0.0.1 unless told otherwise, and refuses any other address without a key; put it behind a TLS proxy before exposing it. Without a key it also refuses any change that a page on another site asks your browser to make.
 
 The Admin page says whether a key is set (never what it is), which address the server is listening on and the content security policy its pages are served under.
 
@@ -111,7 +111,7 @@ The console is a client of the same JSON API you can call yourself.
 curl -s http://127.0.0.1:7900/api/reports/aging
 ```
 
-Amounts are in minor units (`125000` is 1,250.00) and dates are `YYYY-MM-DD`. Errors come back as `{"error": "..."}` with a 400, 401, 404 or 409.
+Amounts are in minor units (`125000` is 1,250.00) and dates are `YYYY-MM-DD`. Errors come back as `{"error": "..."}` with a 400, 401, 403, 404 or 409.
 
 ## Layout
 
@@ -119,7 +119,7 @@ Amounts are in minor units (`125000` is 1,250.00) and dates are `YYYY-MM-DD`. Er
 Sources/RemitCore   Money, dates, the ledger, automation, bank matching, reports, the API
 Sources/remit       Command line, the HTTP server, and the console (HTML, CSS, JavaScript)
 Sources/CSQLite     Module map for the system SQLite library
-Tests               130 tests
+Tests               The rules above, checked against a clock the tests control
 ```
 
 `RemitCore` has no knowledge of sockets or files beyond its database, and takes its clock and mailer as parameters, which is what lets the tests move time forward a day at a time and check exactly which reminders went out.

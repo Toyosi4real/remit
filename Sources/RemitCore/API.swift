@@ -36,6 +36,17 @@ public enum HostGuard {
         if let colon = name.lastIndex(of: ":"), name[name.index(after: colon)...].allSatisfy(\.isNumber) { name = String(name[..<colon]) }
         return name == "localhost" || name == bound || name == "127.0.0.1"
     }
+
+    /// True for a change that a page on some other site asked the browser to make. The browser would hide the
+    /// answer from that page, but by then the invoice would already be void. Programs such as curl send neither
+    /// header and are not affected.
+    public static func isForged(method: String, headers: [String: String]) -> Bool {
+        if method == "GET" || method == "HEAD" { return false }
+        if let site = headers["sec-fetch-site"], site != "same-origin", site != "none" { return true }
+        guard let origin = headers["origin"]?.lowercased() else { return false }
+        guard let host = headers["host"]?.lowercased() else { return true }
+        return origin != "http://" + host && origin != "https://" + host
+    }
 }
 
 /// Validators for the console's own files, so a reload costs a 304 and not the whole script again.
@@ -167,6 +178,9 @@ public final class API: Sendable {
                 guard given.hasPrefix("Bearer "), API.same(String(given.dropFirst(7)), key) else {
                     return fail(401, "an access key is required")
                 }
+            } else if HostGuard.isForged(method: req.method, headers: req.headers) {
+                // With a key set the key itself settles it: another site cannot know it.
+                return fail(403, "changes can only be made from the console itself, not from a page on another site")
             }
             // Everything a request changes is credited to the person at the console.
             return try ledger.acting(as: "console") { try dispatch(req.method, route, req) }

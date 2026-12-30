@@ -135,6 +135,26 @@ import Testing
         #expect(HostGuard.allows(header: "billing.example.com", boundTo: "0.0.0.0"))
     }
 
+    @Test func aPageOnAnotherSiteCannotChangeTheBooks() throws {
+        let w = try World()
+        let inv = try w.issued(try w.customer())
+        func void(_ headers: [String: String], key: String? = nil) -> Int {
+            let extra = key.map { ["authorization": "Bearer " + $0] } ?? [:]
+            return API(ledger: w.ledger, key: key).handle(HTTPRequest(method: "POST", path: "/api/invoices/\(inv.id)/void",
+                headers: headers.merging(["host": "127.0.0.1:7900"]) { a, _ in a }.merging(extra) { a, _ in a }))!.status
+        }
+        #expect(void(["origin": "https://evil.example"]) == 403)
+        #expect(void(["origin": "null"]) == 403)
+        #expect(void(["origin": "http://127.0.0.1:8080"]) == 403)            // another program on this machine
+        #expect(void(["sec-fetch-site": "cross-site"]) == 403)
+        #expect(try w.reload(inv).status == "open")
+        // Reading is not blocked, and neither is the console or a program that is not a browser.
+        #expect(API(ledger: w.ledger).handle(HTTPRequest(method: "GET", path: "/api/invoices", headers: ["origin": "https://evil.example"]))?.status == 200)
+        #expect(void(["origin": "http://127.0.0.1:7900", "sec-fetch-site": "same-origin"]) == 200)
+        #expect(void([:]) == 409)                                            // got through: it is already void
+        #expect(void(["origin": "https://billing.example", "host": "10.0.0.4:7900"], key: "0123456789abcdef") == 409)
+    }
+
     @Test func unchangedFilesAreNotSentAgain() {
         let a = ETag.of(Data("body { color: red }".utf8)), b = ETag.of(Data("body { color: blue }".utf8))
         #expect(a != b && a == ETag.of(Data("body { color: red }".utf8)) && a.hasPrefix("\"") && a.hasSuffix("\""))

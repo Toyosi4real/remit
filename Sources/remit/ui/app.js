@@ -1170,7 +1170,7 @@ function adminSecurity(host, a) {
       : 'Anyone who can reach this address can read and change the books. Start the server with REMIT_KEY set to require a key.', s.accessKey ? 'good' : s.loopbackOnly ? 'warn' : 'bad', s.accessKey ? 'Required' : 'Not set'),
     row('Listening on', s.loopbackOnly ? 'Only programs on this machine can connect. Put a TLS proxy in front before opening it to anyone else.'
       : 'Reachable from other machines. Remit speaks plain HTTP, so it should sit behind a TLS proxy.', s.loopbackOnly ? 'good' : 'warn', `${s.host}:${s.port}`),
-    row('Host name check', s.loopbackOnly ? 'Requests addressed to any other host name are refused, so a page on another site cannot reach the books through your browser.'
+    row('Host name check', s.loopbackOnly ? 'Requests addressed to any other host name are refused, so a page on another site cannot read the books through your browser. Changes asked for by another site are refused too.'
       : 'Off, because the server is reached by whatever name its proxy uses.', s.loopbackOnly ? 'good' : '', s.loopbackOnly ? 'On' : 'Off'),
     row('Content security policy', 'Pages may load only this server\'s own files and run no inline script.', 'good', 'On', h('code', { class: 'policy' }, s.contentPolicy)),
     row('Customer invoice links', 'Each invoice has its own unguessable link. Links stay open without the key so customers can read what they owe.', 'info', 'Open by design'),
