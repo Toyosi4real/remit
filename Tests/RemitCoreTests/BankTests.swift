@@ -204,6 +204,18 @@ import Testing
         #expect(failure { try w.ledger.importStatement(name: "s.csv", csv: "hello\nworld\n") }?.message.hasPrefix("no date column") == true)
     }
 
+    @Test func anOldDepositIsNotLostBehindNewerOnes() throws {
+        let w = try World("2026-03-20")
+        let owed = try w.issued(try w.customer(), 7_700)
+        var csv = "date,description,amount\n2026-01-02,FORGOTTEN PAYER,77.00\n"
+        for i in 0..<2_100 { csv += "2026-03-10,OTHER \(i),1.00\n" }
+        try w.ledger.importStatement(name: "s.csv", csv: csv, autoMatch: false)
+        #expect(try w.ledger.bankLines(state: "review").count == 2_101 && (try w.ledger.summary()).bankToReview == 2_101)
+        let old = try #require(try w.ledger.bankLines().first { $0.description == "FORGOTTEN PAYER" })
+        try w.ledger.applyBankLine(old.id, [.init(invoiceId: owed.id, amount: 7_700)])
+        #expect(try w.ledger.bankLines(state: "review").count == 2_100 && (try w.ledger.summary()).bankToReview == 2_100)
+    }
+
     @Test func refusesToGuessAmbiguousDates() throws {
         let w = try World("2026-03-20")
         let csv = "date,description,amount\n03/04/2026,A,1.00\n05/06/2026,B,2.00\n"

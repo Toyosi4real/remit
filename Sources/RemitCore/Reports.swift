@@ -93,7 +93,7 @@ extension Ledger {
             let paid = try db.one("SELECT COUNT(*) AS n, COALESCE(SUM(paid_day - issue_day), 0) AS days FROM invoices WHERE currency = ? AND status = 'paid' AND paid_day > ?", [.text(cur), .of(today.n - 180)])!
             if paid.int("n") > 0 { s.averageDaysToPay = Ledger.roundedMean(paid.int("days"), paid.int("n")) }
             s.activeSchedules = try db.scalar("SELECT COUNT(*) FROM schedules WHERE active = 1")
-            s.bankToReview = Int64(try bankLines(state: "review").count)
+            s.bankToReview = try bankLinesToReview()
             return s
         }
     }

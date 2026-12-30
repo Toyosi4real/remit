@@ -494,17 +494,23 @@ extension Ledger {
                         payments: payments, suggestion: suggestion)
     }
 
+    /// True in SQL for a deposit that still needs someone: not set aside, with money left to place.
+    private static let toReview = "ignored = 0 AND amount > (SELECT COALESCE(SUM(p.amount), 0) FROM payments p WHERE p.bank_line_id = bank_lines.id)"
+
+    /// Newest first. Of the finished deposits only the latest 2,000 are listed, but one that still needs a decision
+    /// is always here, however old it is.
     public func bankLines(state: String? = nil) throws -> [BankLine] {
         try locked {
             var open: [String: [OpenInvoice]] = [:]
-            var lines: [BankLine] = []
-            for row in try db.query("SELECT * FROM bank_lines ORDER BY day DESC, id DESC LIMIT 2000") {
-                lines.append(try bankLine(from: row, open: &open))
-            }
-            guard let state, !state.isEmpty, state != "all" else { return lines }
-            return lines.filter { state == "review" ? ($0.state == "unmatched" || $0.state == "partial") : $0.state == state }
+            let latest = "id IN (SELECT id FROM bank_lines ORDER BY day DESC, id DESC LIMIT 2000)"
+            let which = state == "review" ? Ledger.toReview : latest + " OR (" + Ledger.toReview + ")"
+            let lines = try db.query("SELECT * FROM bank_lines WHERE \(which) ORDER BY day DESC, id DESC").map { try bankLine(from: $0, open: &open) }
+            guard let state, !state.isEmpty, state != "all", state != "review" else { return lines }
+            return lines.filter { $0.state == state }
         }
     }
+
+    func bankLinesToReview() throws -> Int64 { try db.scalar("SELECT COUNT(*) FROM bank_lines WHERE " + Ledger.toReview) }
 
     public func bankLine(_ id: Int64) throws -> BankLine {
         try locked {
@@ -609,7 +615,7 @@ extension Ledger {
     public func autoMatch() throws -> Int {
         try acting(as: "automation") { try write {
             var matched = 0
-            for row in try db.query("SELECT id FROM bank_lines WHERE ignored = 0 ORDER BY day, id") {
+            for row in try db.query("SELECT id FROM bank_lines WHERE " + Ledger.toReview + " ORDER BY day, id") {
                 let line = try bankLine(row.int("id"))
                 guard line.remaining > 0, let s = line.suggestion, s.auto else { continue }
                 // Only a person's decision teaches the matcher; its own guesses must not reinforce themselves.
