@@ -13,6 +13,7 @@ remit \(Remit.version): invoicing that chases its own payments
 Usage:
   remit serve [--port 7900] [--host 127.0.0.1] [--data ./remit-data] [--key SECRET] [--demo] [--log]
   remit backup [--data ./remit-data] --out FILE
+  remit restore [--data ./remit-data] --from FILE
   remit version
 
 Options:
@@ -62,6 +63,43 @@ func backup(_ args: [String]) -> Never {
     }
 }
 
+/// One server per data folder: two would each send the same reminders. Held until the process ends.
+func lockFolder(_ dataDir: String) {
+    let lockFd = open(dataDir + "/remit.lock", O_CREAT | O_RDWR, 0o644)
+    guard lockFd >= 0, flock(lockFd, LOCK_EX | LOCK_NB) == 0 else {
+        fail("\(dataDir) is in use by another remit server; stop it first", code: 1)
+    }
+}
+
+/// `remit restore`: put a backup in place of the books, keeping a copy of what was there.
+func restore(_ args: [String]) -> Never {
+    var dataDir = "./remit-data"
+    var source: String?
+    var i = 0
+    while i < args.count {
+        guard i + 1 < args.count else { fail("\(args[i]) needs a value", code: 2) }
+        switch args[i] {
+        case "--data": dataDir = args[i + 1]
+        case "--from": source = args[i + 1]
+        default: fail("unknown option “\(args[i])”. Run “remit help”.", code: 2)
+        }
+        i += 2
+    }
+    guard let source else { fail("restore needs --from FILE", code: 2) }
+    do {
+        try FileManager.default.createDirectory(atPath: dataDir, withIntermediateDirectories: true)
+        lockFolder(dataDir)
+        let kept = try Ledger.restore(from: source, into: dataDir)
+        print("remit: \(source) is now the books in \(dataDir)")
+        if let kept { print("remit: what was there before is kept as \(dataDir)/backups/\(kept)") }
+        exit(0)
+    } catch let error as RemitError {
+        fail(error.message, code: 1)
+    } catch {
+        fail("restore failed: \(error)", code: 1)
+    }
+}
+
 func run() -> Never {
     var args = Array(CommandLine.arguments.dropFirst())
     guard let command = args.first else { print(usage); exit(2) }
@@ -78,6 +116,8 @@ func run() -> Never {
         break
     case "backup":
         backup(args)
+    case "restore":
+        restore(args)
     default:
         fail("unknown command “\(command)”. Run “remit help”.", code: 2)
     }
@@ -138,11 +178,7 @@ func run() -> Never {
         fail("cannot create \(dataDir): \(error.localizedDescription)", code: 1)
     }
 
-    // One server per data folder: two would each send the same reminders.
-    let lockFd = open(dataDir + "/remit.lock", O_CREAT | O_RDWR, 0o644)
-    guard lockFd >= 0, flock(lockFd, LOCK_EX | LOCK_NB) == 0 else {
-        fail("\(dataDir) is in use by another remit server", code: 1)
-    }
+    lockFolder(dataDir)
 
     let ledger: Ledger
     do {

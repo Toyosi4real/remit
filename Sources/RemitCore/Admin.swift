@@ -114,6 +114,19 @@ extension Ledger {
         "remit-" + timestamp(epoch).filter { $0.isNumber || $0 == "T" }.replacingOccurrences(of: "T", with: "-") + ".sqlite"
     }
 
+    /// A name for a copy taken at `epoch` that no file in the folder has yet.
+    private static func freeBackupName(in folder: String, at epoch: Int64) throws -> String {
+        let base = backupName(at: epoch)
+        var name = base
+        var n = 2
+        while FileManager.default.fileExists(atPath: folder + "/" + name) {
+            guard n <= 9 else { throw RemitError.conflict("a backup was taken a moment ago; try again in a second") }
+            name = String(base.dropLast(7)) + "-\(n).sqlite"
+            n += 1
+        }
+        return name
+    }
+
     /// The moment a backup's name records, or nil for any other file name. Only names of exactly this shape are
     /// ever opened or deleted through the API, so a name cannot reach outside the backups folder.
     static func backupTime(_ name: String) -> Int64? {
@@ -153,14 +166,7 @@ extension Ledger {
             do { try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) } catch {
                 throw RemitError.conflict("the backups folder cannot be created: \(error.localizedDescription)")
             }
-            let base = Ledger.backupName(at: now)
-            var name = base
-            var n = 2
-            while FileManager.default.fileExists(atPath: folder + "/" + name) {
-                guard n <= 9 else { throw RemitError.conflict("a backup was taken a moment ago; try again in a second") }
-                name = String(base.dropLast(7)) + "-\(n).sqlite"
-                n += 1
-            }
+            let name = try Ledger.freeBackupName(in: folder, at: now)
             let path = folder + "/" + name
             do { try backup(to: path) } catch let e as RemitError { throw e } catch {
                 try? FileManager.default.removeItem(atPath: path)
@@ -173,6 +179,60 @@ extension Ledger {
             }
             return file
         }
+    }
+
+    /// Puts a backup in place of the books in `dataDirectory`. The server must be stopped.
+    ///
+    /// Everything that can go wrong is tried on a copy first: the file must be readable, undamaged, hold remit's
+    /// books and be of a version this build knows. Only then do the present books move to the backups folder and
+    /// the copy take their place, without the write-ahead log of the old file, which SQLite would otherwise
+    /// replay into the new one. Returns the name the present books were kept under, or nil if there were none.
+    @discardableResult
+    public static func restore(from source: String, into dataDirectory: String, clock: Clock = .system) throws -> String? {
+        let files = FileManager.default
+        guard files.fileExists(atPath: source) else { throw RemitError.notFound("there is no file at \(source)") }
+        guard fileSize(source + "-wal") == 0 else {
+            throw RemitError.conflict("\(source) is in use, or was not closed properly; copy it with “remit backup” first")
+        }
+        let live = dataDirectory + "/remit.sqlite", incoming = dataDirectory + "/remit.restoring.sqlite"
+        let discard = { (path: String) in for suffix in ["", "-wal", "-shm"] { try? files.removeItem(atPath: path + suffix) } }
+        discard(incoming)
+        defer { discard(incoming) }
+        do { try files.copyItem(atPath: source, toPath: incoming) } catch {
+            throw RemitError.conflict("\(source) could not be copied: \(error.localizedDescription)")
+        }
+        do {
+            let raw: Database, version: Int64, tables: Int64
+            do {
+                raw = try Database(path: incoming)
+                version = try raw.scalar("PRAGMA user_version")
+                tables = try raw.scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('settings', 'customers', 'invoices', 'payments')")
+            } catch { throw RemitError.invalid("\(source) is not a database: \(error)") }
+            guard version >= 1, tables == 4 else { throw RemitError.invalid("\(source) is a database, but not one of remit's") }
+        }
+        do {
+            let ledger = try Ledger(path: incoming, clock: clock)
+            let report = try ledger.integrityCheck()
+            guard report.ok else { throw RemitError.conflict("\(source) is damaged: \(report.problems.prefix(3).joined(separator: "; "))") }
+            try ledger.acting(as: "command line") {
+                try ledger.write { try ledger.audit("backup.restored", label: String(source.split(separator: "/").last ?? "backup"), "The books were replaced with this backup") }
+            }
+        }
+        var kept: String?
+        if files.fileExists(atPath: live) {
+            let folder = dataDirectory + "/backups"
+            try files.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let name = try freeBackupName(in: folder, at: clock.now())
+            do { try Database(path: live).exec("VACUUM INTO '\((folder + "/" + name).replacingOccurrences(of: "'", with: "''"))'") } catch {
+                // Too damaged to copy cleanly, which may be why this is being run: keep the file as it is.
+                try? files.removeItem(atPath: folder + "/" + name)
+                try files.copyItem(atPath: live, toPath: folder + "/" + name)
+            }
+            kept = name
+            discard(live)
+        }
+        try files.moveItem(atPath: incoming, toPath: live)
+        return kept
     }
 
     /// Records in the audit log that a copy of the books was written.

@@ -954,7 +954,7 @@ const ACTIONS = {
   'schedule.created': ['Schedule created', ''], 'schedule.edited': ['Schedule edited', ''], 'schedule.deleted': ['Schedule deleted', 'bad'],
   'bank.imported': ['Statement imported', 'info'], 'bank.ignored': ['Deposit set aside', ''], 'bank.restored': ['Deposit restored', ''],
   'payer.learned': ['Payer learned', 'good'], 'payer.forgotten': ['Payer forgotten', 'warn'],
-  'backup.taken': ['Backup taken', 'good'], 'backup.deleted': ['Backup deleted', 'bad'],
+  'backup.taken': ['Backup taken', 'good'], 'backup.deleted': ['Backup deleted', 'bad'], 'backup.restored': ['Backup restored', 'warn'],
 };
 const actionPill = action => h('span', { class: 'pill ' + (ACTIONS[action] || ['', ''])[1] }, (ACTIONS[action] || [action])[0]);
 /** Where an audit entry's subject can still be opened, if anywhere. */

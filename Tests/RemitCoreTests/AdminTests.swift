@@ -92,6 +92,41 @@ import Testing
         #expect(try w.ledger.auditLog().total == 0)
     }
 
+    @Test func restoringPutsABackupInPlaceAndKeepsWhatWasThere() throws {
+        let dir = try scratchFolder()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let live = dir + "/remit.sqlite", copy = dir + "/copy.sqlite", clock = Clock.fixed(1_773_480_600)
+        // The old books stay open while they are replaced, so their write-ahead log is still on disk.
+        let w = try World(path: live)
+        try w.customer("Acme Ltd")
+        try w.ledger.backup(to: copy)
+        try w.customer("Added Later Ltd")
+        let kept = try #require(try Ledger.restore(from: copy, into: dir, clock: clock))
+        let restored = try Ledger(path: live)
+        #expect(try restored.customers().map(\.customer.name) == ["Acme Ltd"])
+        #expect(try restored.integrityCheck().ok)
+        let last = try restored.auditLog(limit: 1).entries[0]
+        #expect(last.action == "backup.restored" && last.actor == "command line" && last.label == "copy.sqlite")
+        #expect(Ledger.backups(in: dir + "/backups").map(\.name) == [kept])
+        #expect(try Ledger(path: dir + "/backups/" + kept).customers().count == 2)
+        #expect(!FileManager.default.fileExists(atPath: dir + "/remit.restoring.sqlite"))
+    }
+
+    @Test func aBadBackupLeavesTheBooksAlone() throws {
+        let dir = try scratchFolder()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try World(path: dir + "/remit.sqlite").customer("Acme Ltd")
+        try Data("not a database, whatever its name says".utf8).write(to: URL(fileURLWithPath: dir + "/text.sqlite"))
+        try Database(path: dir + "/other.sqlite").exec("CREATE TABLE notes(x); PRAGMA user_version = 3")
+        try World(path: dir + "/newer.sqlite").ledger.db.exec("PRAGMA user_version = 99")
+        #expect(failure { try Ledger.restore(from: dir + "/missing.sqlite", into: dir) }?.kind == .notFound)
+        #expect(failure { try Ledger.restore(from: dir + "/text.sqlite", into: dir) }?.message.contains("is not a database") == true)
+        #expect(failure { try Ledger.restore(from: dir + "/other.sqlite", into: dir) }?.message.contains("not one of remit's") == true)
+        #expect(failure { try Ledger.restore(from: dir + "/newer.sqlite", into: dir) }?.message.contains("newer remit") == true)
+        #expect(try Ledger(path: dir + "/remit.sqlite").customers().map(\.customer.name) == ["Acme Ltd"])
+        #expect(Ledger.backups(in: dir + "/backups").isEmpty)
+    }
+
     @Test func onlyBackupNamesAreBackupNames() {
         #expect(Ledger.backupName(at: 0) == "remit-19700101-000000.sqlite")
         #expect(Ledger.backupTime("remit-20260314-093000.sqlite") == Int64(day("2026-03-14").n) * 86_400 + 9 * 3600 + 30 * 60)
