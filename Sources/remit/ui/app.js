@@ -686,21 +686,21 @@ function lateChip(n) {
 }
 async function customerList() {
   const all = await get('/customers?archived=1');
-  let showArchived = false;
+  let showArchived = false, q = '';
   const body = h('div', { class: 'card table-wrap' });
   function draw() {
-    const rows = all.filter(c => showArchived || !c.customer.archived);
+    const rows = all.filter(c => (showArchived || !c.customer.archived) && (!q || (c.customer.name + ' ' + c.customer.email).toLowerCase().includes(q)));
     fill(body, rows.length ? h('table', { class: 'table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Customer'), h('th', { class: 'hide-sm' }, 'Email'), h('th', {}, 'Usually pays'), h('th', { class: 'num hide-sm' }, 'Invoices'), h('th', { class: 'num' }, 'Outstanding'), h('th', { class: 'num hide-sm' }, 'Overdue'))),
       h('tbody', {}, rows.map(c => h('tr', rowTo('#/customers/' + c.customer.id),
         h('td', { class: 'strong' }, h('a', { href: '#/customers/' + c.customer.id }, c.customer.name), c.customer.archived ? h('span', { class: 'pill plain', style: 'margin-left:8px' }, 'Archived') : null),
         h('td', { class: 'muted hide-sm' }, c.customer.email || 'No email'), h('td', {}, lateChip(c.averageDaysLate)), h('td', { class: 'num hide-sm' }, c.invoiceCount),
         h('td', { class: 'num strong' }, money(c.outstanding, c.customer.currency)), h('td', { class: 'num hide-sm ' + (c.overdue ? 'error-text' : 'muted') }, c.overdue ? money(c.overdue, c.customer.currency) : '–')))))
-      : h('div', { class: 'empty' }, h('b', {}, 'No customers yet'), 'Add the people and companies you bill.'));
+      : h('div', { class: 'empty' }, h('b', {}, q ? 'No customers match' : 'No customers yet'), q ? (showArchived || !all.some(c => c.customer.archived) ? 'Try part of a name or email address.' : 'Try part of a name or email address, or show archived customers.') : 'Add the people and companies you bill.'));
   }
   shell('customers', [
     head('Customers', plural(all.filter(c => !c.customer.archived).length, 'customer'), [h('button', { class: 'btn primary', onclick: () => customerDialog(null, c => location.hash = '#/customers/' + c.id) }, icon('plus'), 'New customer')]),
-    all.some(c => c.customer.archived) ? h('div', { class: 'toolbar' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: e => { showArchived = e.target.checked; draw(); } }), 'Show archived')) : null,
+    all.length ? h('div', { class: 'toolbar' }, h('input', { type: 'search', placeholder: 'Search name or email', 'aria-label': 'Search customers', oninput: e => { q = e.target.value.trim().toLowerCase(); draw(); } }), all.some(c => c.customer.archived) ? h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: e => { showArchived = e.target.checked; draw(); } }), 'Show archived') : null) : null,
     body]);
   draw();
 }
