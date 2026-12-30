@@ -31,7 +31,9 @@ extension Ledger {
         }
     }
 
-    private func check(_ input: ScheduleInput) throws -> (name: String, terms: Int64, lines: String) {
+    /// A schedule is checked as strictly as the invoices it will create. Anything an invoice would refuse is
+    /// refused here, while a person is looking, and not months later when the invoice comes due overnight.
+    private func check(_ input: ScheduleInput) throws -> (name: String, terms: Int64, lines: String, notes: String) {
         let customer = try customer(input.customerId)
         guard !customer.archived else { throw RemitError.conflict("\(customer.name) is archived") }
         let name = input.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -41,13 +43,20 @@ extension Ledger {
         let terms = input.termsDays ?? customer.termsDays
         guard terms >= 0, terms <= 365 else { throw RemitError.invalid("payment terms must be 0 to 365 days") }
         guard !input.lines.isEmpty else { throw RemitError.invalid("add at least one line") }
-        for (i, line) in input.lines.enumerated() where line.description.trimmingCharacters(in: .whitespaces).isEmpty {
-            throw RemitError.invalid("line \(i + 1): a description is required")
+        let lines = try input.lines.enumerated().map { i, line in
+            var l = line
+            l.description = l.description.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !l.description.isEmpty, l.description.count <= 500 else {
+                throw RemitError.invalid("line \(i + 1): a description is required (500 characters at most)")
+            }
+            return l
         }
-        guard try Totals.compute(lines: input.lines, discount: input.discount ?? .none).total > 0 else {
+        let notes = (input.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard notes.count <= 2000 else { throw RemitError.invalid("notes can be 2,000 characters at most") }
+        guard try Totals.compute(lines: lines, discount: input.discount ?? .none).total > 0 else {
             throw RemitError.invalid("a schedule must bill more than zero")
         }
-        return (name, terms, String(decoding: try JSONEncoder().encode(input.lines), as: UTF8.self))
+        return (name, terms, String(decoding: try JSONEncoder().encode(lines), as: UTF8.self), notes)
     }
 
     @discardableResult
@@ -60,7 +69,7 @@ extension Ledger {
                   discount_kind, discount_value, notes, active, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """, [.int(input.customerId), .text(c.name), .text(input.interval), .of(input.nextDay.civil.day),
                       .of(input.nextDay), .of(input.endDay), .int(c.terms), .of(input.autoSend ?? true), .text(c.lines),
-                      .text(discount.kind), .int(discount.value), .text(input.notes ?? ""), .of(input.active ?? true), .int(now)])
+                      .text(discount.kind), .int(discount.value), .text(c.notes), .of(input.active ?? true), .int(now)])
             let made = try schedule(id)
             try audit("schedule.created", id: id, label: c.name, "\(made.customerName) billed \(Money.display(made.amount, currency: made.currency)) \(made.interval), starting \(made.nextDay.long)")
             return made
@@ -80,7 +89,7 @@ extension Ledger {
                   lines=?, discount_kind=?, discount_value=?, notes=?, active=? WHERE id=?
                 """, [.int(input.customerId), .text(c.name), .text(input.interval), anchor, .of(input.nextDay), .of(input.endDay),
                       .int(c.terms), .of(input.autoSend ?? existing.autoSend), .text(c.lines), .text(discount.kind),
-                      .int(discount.value), .text(input.notes ?? ""), .of(input.active ?? existing.active), .int(id)])
+                      .int(discount.value), .text(c.notes), .of(input.active ?? existing.active), .int(id)])
             let saved = try schedule(id)
             let describe = { (s: Schedule) in "\(s.customerName), \(Money.display(s.amount, currency: s.currency)) \(s.interval), next \(s.nextDay), \(s.active ? "active" : "paused")" }
             try audit("schedule.edited", id: id, label: saved.name, "Recurring schedule edited", before: describe(existing), after: describe(saved))

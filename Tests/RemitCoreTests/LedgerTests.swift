@@ -484,6 +484,23 @@ import Testing
                                           termsDays: 14, autoSend: auto, lines: [w.line(50_000, tax: 2000)]))
     }
 
+    @Test func aScheduleIsCheckedAsStrictlyAsTheInvoicesItCreates() throws {
+        let w = try World("2026-03-10")
+        let c = try w.customer()
+        func input(description: String = "Retainer", notes: String? = nil) -> ScheduleInput {
+            .init(customerId: c.id, name: "Retainer", interval: "monthly", nextDay: day("2026-03-15"),
+                  lines: [LineInput(description: description, qtyMilli: 1000, unitMinor: 50_000)], notes: notes)
+        }
+        // An invoice refuses these, so a schedule holding them could never bill: every run would fail on it.
+        #expect(failure { _ = try w.ledger.createSchedule(input(description: String(repeating: "x", count: 501))) }?.message.contains("line 1") == true)
+        #expect(failure { _ = try w.ledger.createSchedule(input(notes: String(repeating: "x", count: 2001))) }?.message.contains("notes") == true)
+        let s = try w.ledger.createSchedule(input(description: "  Retainer \n", notes: " Thank you \n"))
+        #expect(s.lines[0].description == "Retainer" && s.notes == "Thank you")
+        #expect(failure { _ = try w.ledger.updateSchedule(s.id, input(notes: String(repeating: "x", count: 2001))) } != nil)
+        w.go("2026-03-15")
+        #expect(try w.ledger.tick().invoicesGenerated == 1)
+    }
+
     @Test func billsOnTheDayAndNotBefore() throws {
         let w = try World("2026-03-10")
         let s = try retainer(w, try w.customer(), next: "2026-03-15")
