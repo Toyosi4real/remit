@@ -7,12 +7,22 @@ const THREE = new Set(['BHD','IQD','JOD','KWD','LYD','OMR','TND']);
 const exponent = c => ZERO.has(c) ? 0 : THREE.has(c) ? 3 : 2;
 
 // ---------- DOM helpers ----------
+/** Ignores a second click while the first is still waiting on the server, so a double click cannot issue two invoices. */
+const once = (el, handler) => e => {
+  if (el.getAttribute('aria-busy') === 'true') { e.preventDefault(); return; }
+  const work = handler(e);
+  if (!work || !work.then) return;
+  el.setAttribute('aria-busy', 'true');
+  const done = () => el.removeAttribute('aria-busy');
+  work.then(done, done);
+};
 function h(tag, attrs, ...kids) {
   const svg = ['svg','path','rect','line','text','g','circle'].includes(tag);
   const el = svg ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v == null || v === false) continue;
-    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    if (k === 'onclick') el.addEventListener('click', once(el, v));
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k === 'class') el.setAttribute('class', v);
     else if (k === 'value' && !svg) el.value = v;
     else if (k === 'checked' || k === 'disabled' || k === 'selected') el[k] = !!v;
@@ -603,7 +613,13 @@ async function invoiceEditor(id, params) {
     if (!dueTouched) due.value = addDays(issue.value || state.meta.today, customer.termsDays);
     mount(editor.typed(), null, discount.typed());
   } }, customers.map(c => h('option', { value: c.id, selected: c.id === customer.id }, `${c.name} (${c.currency})`)));
+  let saving = false;
   async function save(thenSend) {
+    if (saving) return;              // "Save draft" then "Save and issue" is two buttons but still one invoice
+    saving = true;
+    try { await saveOnce(thenSend); } finally { saving = false; }
+  }
+  async function saveOnce(thenSend) {
     let input;
     try { input = collect(); } catch (e) { error.textContent = e.message; return; }
     const saved = await act(() => id ? api('PUT', '/invoices/' + id, input) : api('POST', '/invoices', input));
