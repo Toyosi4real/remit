@@ -132,12 +132,16 @@ public final class API: Sendable {
     private func decode<T: Decodable>(_ type: T.Type, _ req: HTTPRequest) throws -> T {
         guard !req.body.isEmpty else { throw RemitError.invalid("the request has no body") }
         do { return try JSONDecoder().decode(type, from: req.body) } catch let e as RemitError { throw e } catch let e as DecodingError {
+            // "lines[1].unitMinor": where in the body the problem is, written as the caller would write it.
+            let place = { (path: [any CodingKey]) in
+                path.reduce("") { $0 + ($1.intValue.map { "[\($0)]" } ?? ($0.isEmpty ? "" : ".") + $1.stringValue) }
+            }
             switch e {
-            case .keyNotFound(let key, _): throw RemitError.invalid("“\(key.stringValue)” is required")
-            case .typeMismatch(_, let c), .valueNotFound(_, let c):
-                throw RemitError.invalid("“\(c.codingPath.map(\.stringValue).joined(separator: "."))” has the wrong type")
+            case .keyNotFound(let key, let c): throw RemitError.invalid("“\(place(c.codingPath + [key]))” is required")
+            case .typeMismatch(_, let c) where c.codingPath.isEmpty: throw RemitError.invalid("the request body has the wrong shape: a JSON object is expected")
+            case .typeMismatch(_, let c), .valueNotFound(_, let c): throw RemitError.invalid("“\(place(c.codingPath))” has the wrong type")
             case .dataCorrupted(let c):
-                let path = c.codingPath.map(\.stringValue).joined(separator: ".")
+                let path = place(c.codingPath)
                 throw RemitError.invalid(path.isEmpty ? "the request body is not valid JSON" : "“\(path)” is not valid")
             @unknown default: throw RemitError.invalid("the request body could not be read")
             }

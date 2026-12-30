@@ -41,6 +41,10 @@ import Testing
         #expect(error("POST", "/api/invoices", #"{"customerId":"x","lines":[]}"#) == (400, "“customerId” has the wrong type"))
         #expect(error("POST", "/api/invoices", #"{"customerId":\#(c.id),"dueDay":"31/03/2026","lines":[]}"#) == (400, "“31/03/2026” is not a date (use YYYY-MM-DD)"))
         #expect(error("POST", "/api/invoices", #"{"customerId":\#(c.id),"lines":[],"discount":{"kind":"bogus","value":1}}"#).0 == 400)
+        let good = #"{"description":"x","qtyMilli":1000,"unitMinor":1,"taxBp":0}"#
+        #expect(error("POST", "/api/preview", #"{"lines":[\#(good),{"description":"x","qtyMilli":1000,"taxBp":0}]}"#) == (400, "“lines[1].unitMinor” is required"))
+        #expect(error("POST", "/api/preview", #"{"lines":[{"description":"x","qtyMilli":"two","unitMinor":1,"taxBp":0}]}"#) == (400, "“lines[0].qtyMilli” has the wrong type"))
+        #expect(error("POST", "/api/preview", "[1]") == (400, "the request body has the wrong shape: a JSON object is expected"))
         #expect(error("GET", "/api/invoices/999") == (404, "no invoice with id 999"))
         #expect(error("GET", "/api/invoices/abc").0 == 404)
         #expect(error("GET", "/api/nothing").0 == 404)
