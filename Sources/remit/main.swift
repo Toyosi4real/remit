@@ -101,6 +101,8 @@ func restore(_ args: [String]) -> Never {
 }
 
 func run() -> Never {
+    // The books hold customers' names, addresses and debts: every file made here is for this user alone.
+    umask(0o077)
     var args = Array(CommandLine.arguments.dropFirst())
     guard let command = args.first else { print(usage); exit(2) }
     args.removeFirst()
@@ -179,6 +181,10 @@ func run() -> Never {
     }
 
     lockFolder(dataDir)
+    // Books from before files were made private.
+    for name in ["remit.sqlite", "remit.sqlite-wal", "remit.sqlite-shm"] where FileManager.default.fileExists(atPath: dataDir + "/" + name) {
+        chmod(dataDir + "/" + name, 0o600)
+    }
 
     let ledger: Ledger
     do {

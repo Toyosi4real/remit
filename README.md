@@ -48,7 +48,7 @@ remit version
 
 Do not copy a file over `remit.sqlite` by hand: SQLite would replay the old file's write-ahead log into it.
 
-`--key` requires an access key for the console and the API; set `REMIT_KEY` instead to keep it out of the process list. Customer invoice links stay open so customers can read what they owe. Remit listens on 127.0.0.1 unless told otherwise, and refuses any other address without a key; put it behind a TLS proxy before exposing it. Without a key it also refuses any change that a page on another site asks your browser to make.
+`--key` requires an access key for the console and the API; set `REMIT_KEY` instead to keep it out of the process list. The database, its backups and any new data folder are readable only by the user who runs the server. Customer invoice links stay open so customers can read what they owe. Remit listens on 127.0.0.1 unless told otherwise, and refuses any other address without a key; put it behind a TLS proxy before exposing it. Without a key it also refuses any change that a page on another site asks your browser to make.
 
 The Admin page says whether a key is set (never what it is), which address the server is listening on and the content security policy its pages are served under.
 
