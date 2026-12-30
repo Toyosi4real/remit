@@ -283,6 +283,11 @@ public final class Ledger: @unchecked Sendable {
         guard s.baseUrl.hasPrefix("http://") || s.baseUrl.hasPrefix("https://") else {
             throw RemitError.invalid("public address must start with http:// or https://")
         }
+        // Every emailed link is this with "/i/…" added, so anything that would swallow the rest of the address is refused.
+        guard s.baseUrl.count <= 200, !s.baseUrl.contains(where: { $0.isWhitespace || "?#@<>\"\\".contains($0) }),
+              let host = URLComponents(string: s.baseUrl)?.host, !host.isEmpty else {
+            throw RemitError.invalid("public address must be a plain address like https://billing.example.com, with nothing after a ? or #")
+        }
         return try write {
             let current = settings
             // The counter only moves forward past numbers already given out, or two invoices would collide.

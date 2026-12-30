@@ -24,6 +24,20 @@ import Testing
         #expect(try w.ledger.createCustomer(.init(name: "Acme\n")).name == "Acme")      // a trailing one is only trimmed
     }
 
+    @Test func thePublicAddressMustMakeAWorkingLink() throws {
+        let w = try World()
+        func save(_ address: String) -> RemitError? {
+            var s = w.ledger.settings
+            s.baseUrl = address
+            return failure { try w.ledger.updateSettings(s) }
+        }
+        for bad in ["http://", "https:///path", "https://a.example/?x=1", "https://a.example/#top", "https://a b.example", "https://user:pw@a.example", "ftp://a.example"] {
+            #expect(save(bad)?.kind == .invalid, "\(bad)")
+        }
+        for good in ["https://billing.example.com/", "http://127.0.0.1:7900", "https://example.com/billing", "http://10.0.0.4:8080"] { #expect(save(good) == nil, "\(good)") }
+        #expect(w.ledger.settings.baseUrl == "http://10.0.0.4:8080")
+    }
+
     @Test func currencyIsFixedOnceThereAreInvoices() throws {
         let w = try World()
         let c = try w.customer()
