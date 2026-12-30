@@ -262,11 +262,12 @@ func run() -> Never {
     }
 
     // Recurring invoices and reminders run once a minute for as long as the server is up, and the day's backup with them.
+    let backupFolder = dataDir + "/backups"
     let ticker = Thread {
         var nextBackupTry = Date.distantPast
         while true {
             if Date() >= nextBackupTry {
-                do { try ledger.takeDailyBackup(in: dataDir + "/backups") } catch {
+                do { try ledger.takeDailyBackup(in: backupFolder) } catch {
                     nextBackupTry = Date().addingTimeInterval(3600)       // a full disk is not worth a complaint every minute
                     FileHandle.standardError.write(Data("remit: the daily backup failed and will be tried again in an hour: \(error)\n".utf8))
                 }
