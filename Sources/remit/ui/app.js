@@ -484,11 +484,13 @@ function lineEditor(initial, cur, defaultTaxBp, onChange) {
   const tbody = h('tbody');
   const rows = [];
   function addRow(line) {
+    // `typed` is a row carried over from another editor, exactly as it stood, half-finished or not.
+    const typed = line && line.typed;
     const row = {
-      description: h('input', { type: 'text', placeholder: 'What was delivered', value: line ? line.description : '', 'aria-label': 'Description', maxlength: '500' }),
-      qty: h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: line ? qty(line.qtyMilli) : '1', 'aria-label': 'Quantity' }),
-      unit: h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: line ? plain(line.unitMinor, cur) : '', placeholder: '0.00', 'aria-label': 'Unit price' }),
-      tax: h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: String((line ? line.taxBp : defaultTaxBp) / 100), 'aria-label': 'Tax percent' }),
+      description: h('input', { type: 'text', placeholder: 'What was delivered', value: typed ? typed.description : line ? line.description : '', 'aria-label': 'Description', maxlength: '500' }),
+      qty: h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: typed ? typed.qty : line ? qty(line.qtyMilli) : '1', 'aria-label': 'Quantity' }),
+      unit: h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: typed ? typed.unit : line ? plain(line.unitMinor, cur) : '', placeholder: '0.00', 'aria-label': 'Unit price' }),
+      tax: h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: typed ? typed.tax : String((line ? line.taxBp : defaultTaxBp) / 100), 'aria-label': 'Tax percent' }),
       amount: h('td', { class: 'num amt' }, '–'),
     };
     row.tr = h('tr', {}, h('td', {}, row.description), h('td', { style: 'width:90px' }, row.qty), h('td', { style: 'width:130px' }, row.unit), h('td', { style: 'width:84px' }, row.tax), row.amount,
@@ -518,18 +520,22 @@ function lineEditor(initial, cur, defaultTaxBp, onChange) {
       });
       return out;
     },
+    /** Every row as text, to fill a new editor when the customer changes. Amounts are never converted: 100.00 dollars
+     *  carried over as minor units would come back as 10,000 yen. */
+    typed: () => rows.map(r => ({ typed: { description: r.description.value, qty: r.qty.value, unit: r.unit.value, tax: r.tax.value } })),
     setAmounts(amounts) {
       let k = 0;
       rows.forEach(r => { const blank = !r.description.value.trim() && !r.unit.value.trim(); r.amount.textContent = (blank && rows.length > 1) || amounts[k] == null ? '–' : money(amounts[k++], cur); });
     },
   };
 }
-function discountInputs(discount, cur, onChange) {
+function discountInputs(discount, cur, onChange, typed) {
   const kind = h('select', { 'aria-label': 'Discount type', onchange: () => { value.disabled = kind.value === 'none'; onChange(); } },
     [['none', 'No discount'], ['percent', 'Percent off'], ['fixed', `Amount off (${cur})`]].map(([v, l]) => h('option', { value: v, selected: discount && discount.kind === v }, l)));
   const value = h('input', { type: 'text', class: 'num', inputmode: 'decimal', 'aria-label': 'Discount value', disabled: !discount || discount.kind === 'none',
     value: !discount || discount.kind === 'none' ? '' : discount.kind === 'percent' ? String(discount.value / 100) : plain(discount.value, cur), oninput: onChange });
-  return { kind, value, read() {
+  if (typed) { kind.value = typed.kind; value.value = typed.value; value.disabled = typed.kind === 'none'; }
+  return { kind, value, typed: () => ({ kind: kind.value, value: value.value }), read() {
     if (kind.value === 'none') return { kind: 'none', value: 0 };
     const v = kind.value === 'percent' ? parseDecimal(value.value, 2) : parseMoney(value.value, cur);
     if (v == null) throw new Error(kind.value === 'percent' ? 'Enter the discount as a percentage, like 10' : 'Enter the discount as an amount');
@@ -579,18 +585,17 @@ async function invoiceEditor(id, params) {
     }, 180);
   }
   const discountHost = h('div', { class: 'row', style: 'grid-template-columns:minmax(0,1fr) 120px' });
-  function mount(lines, disc) {
+  function mount(lines, disc, typedDiscount) {
     editor = lineEditor(lines, customer.currency, settings.defaultTaxBp, preview);
-    discount = discountInputs(disc, customer.currency, preview);
+    discount = discountInputs(disc, customer.currency, preview, typedDiscount);
     fill(linesHost, editor.el);
     fill(discountHost, discount.kind, discount.value);
     preview();
   }
   const pick = h('select', { onchange: () => {
-    let kept = null; try { kept = editor.read(); } catch {}
     customer = customers.find(c => c.id === Number(pick.value));
     if (!dueTouched) due.value = addDays(issue.value || state.meta.today, customer.termsDays);
-    mount(kept, null);
+    mount(editor.typed(), null, discount.typed());
   } }, customers.map(c => h('option', { value: c.id, selected: c.id === customer.id }, `${c.name} (${c.currency})`)));
   async function save(thenSend) {
     let input;
@@ -706,7 +711,7 @@ async function recurring() {
     const host = h('div');
     let editor;
     const mount = lines => { editor = lineEditor(lines, customer.currency, settings.defaultTaxBp, () => {}); fill(host, editor.el); };
-    const pick = h('select', { onchange: () => { let kept = null; try { kept = editor.read(); } catch {} customer = customers.find(c => c.id === Number(pick.value)); mount(kept); } },
+    const pick = h('select', { onchange: () => { customer = customers.find(c => c.id === Number(pick.value)); mount(editor.typed()); } },
       customers.map(c => h('option', { value: c.id, selected: c.id === customer.id }, `${c.name} (${c.currency})`)));
     dialog({ title: s ? 'Edit schedule' : 'New recurring invoice', wide: true, submit: s ? 'Save changes' : 'Create schedule',
       hint: 'On each date a new invoice is created from these lines. A schedule on the 31st uses the last day of shorter months.',
