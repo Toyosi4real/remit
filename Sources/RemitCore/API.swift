@@ -388,6 +388,7 @@ public enum InvoicePage {
 
     public static func render(_ d: InvoiceDetail, settings s: Settings) -> String {
         let inv = d.invoice
+        let who = d.parties
         let e = escape
         let money = { (v: Int64) in e(Money.display(v, currency: inv.currency)) }
         let block = { (text: String) in e(text).replacingOccurrences(of: "\n", with: "<br>") }
@@ -415,12 +416,12 @@ public enum InvoicePage {
         return """
         <!doctype html>
         <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-        <meta name="robots" content="noindex"><title>Invoice \(number) · \(e(s.businessName))</title>
+        <meta name="robots" content="noindex"><title>Invoice \(number) · \(e(who.businessName))</title>
         <link rel="stylesheet" href="/invoice.css"></head>
         <body class="public"><main class="sheet">
-        <header><div><div class="biz">\(e(s.businessName))</div><div class="addr">\(block(s.businessAddress))</div><div class="addr">\(e(s.businessEmail))</div>\(s.taxNumber.isEmpty ? "" : "<div class=\"addr tax\">Tax number \(e(s.taxNumber))</div>")</div>
+        <header><div><div class="biz">\(e(who.businessName))</div><div class="addr">\(block(who.businessAddress))</div><div class="addr">\(e(who.businessEmail))</div>\(who.taxNumber.isEmpty ? "" : "<div class=\"addr tax\">Tax number \(e(who.taxNumber))</div>")</div>
         <div class="meta"><div class="doc">Invoice</div><div class="no">\(number)</div><span class="pill \(status.tone)">\(e(status.label))</span></div></header>
-        <section class="parties"><div><h2>Billed to</h2><div class="who">\(e(d.customer.name))</div><div class="addr">\(block(d.customer.address))</div></div>
+        <section class="parties"><div><h2>Billed to</h2><div class="who">\(e(who.customerName))</div><div class="addr">\(block(who.customerAddress))</div></div>
         <div class="dates"><div><span>Issued</span><b>\(inv.issueDay.long)</b></div><div><span>Due</span><b>\(inv.dueDay.long)</b></div>\(inv.poNumber.isEmpty ? "" : "<div><span>PO number</span><b>\(e(inv.poNumber))</b></div>")</div></section>
         <table><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Tax</th><th class="num">Amount</th></tr></thead><tbody>\(rows)</tbody></table>
         <section class="sums">\(sums)</section>

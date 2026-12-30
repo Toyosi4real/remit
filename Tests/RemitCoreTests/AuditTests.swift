@@ -30,7 +30,7 @@ func scratchFolder() throws -> String {
         // Take the file back to how version 4 left it: no audit table.
         do {
             let raw = try Database(path: path)
-            try raw.exec("DROP TABLE audit_log; PRAGMA user_version = 4")
+            try rewind(raw, to: 4)
             #expect(try raw.scalar("PRAGMA user_version") == 4)
         }
         let w = try World(path: path)

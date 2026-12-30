@@ -144,10 +144,22 @@ public final class Ledger: @unchecked Sendable {
                 try db.exec("PRAGMA user_version = 6")
             }
         }
+        if version < 7 {
+            // An issued invoice keeps the names and addresses it went out with. For those already issued, today's
+            // are the best record there is, and what their customers would have seen until now.
+            try db.tx {
+                try db.exec("ALTER TABLE invoices ADD COLUMN parties TEXT")
+                let s = settings
+                for row in try db.query("SELECT id, customer_id FROM invoices WHERE status != 'draft'") {
+                    try storeParties(row.int("id"), Parties(try customer(row.int("customer_id")), s))
+                }
+                try db.exec("PRAGMA user_version = 7")
+            }
+        }
     }
 
     /// The newest schema this build knows. A database is brought up to it when it is opened.
-    public static let schemaVersion: Int64 = 6
+    public static let schemaVersion: Int64 = 7
 
     private func createSchema() throws {
         try db.tx {

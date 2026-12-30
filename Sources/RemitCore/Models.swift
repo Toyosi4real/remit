@@ -196,9 +196,26 @@ public struct Event: Codable, Equatable, Sendable {
     public var detail: String
 }
 
+/// The two names and addresses printed on an invoice. While it is a draft they follow the customer and the
+/// business profile; issuing fixes them, so a later change of address never rewrites a document already sent.
+public struct Parties: Codable, Equatable, Sendable {
+    public var customerName: String
+    public var customerAddress: String
+    public var businessName: String
+    public var businessAddress: String
+    public var businessEmail: String
+    public var taxNumber: String
+    public init(_ c: Customer, _ s: Settings) {
+        customerName = c.name; customerAddress = c.address
+        businessName = s.businessName; businessAddress = s.businessAddress; businessEmail = s.businessEmail; taxNumber = s.taxNumber
+    }
+}
+
 public struct InvoiceDetail: Codable, Sendable {
     public var invoice: Invoice
+    /// The customer as they are now: where the next email goes. What the invoice itself says is in `parties`.
     public var customer: Customer
+    public var parties: Parties
     public var lines: [InvoiceLine]
     public var taxGroups: [TaxGroup]
     public var payments: [Payment]

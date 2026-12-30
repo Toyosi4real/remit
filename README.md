@@ -57,6 +57,8 @@ Email is simulated: every message is recorded in the outbox on the Reminders pag
 
 **Numbers have no gaps.** A draft has no number. Issuing takes the next one inside the same transaction that changes the invoice, so a failed issue cannot burn a number.
 
+**An issued invoice does not change.** Its lines cannot be edited, and it keeps the names, addresses and tax number it went out with. When you or the customer move, new invoices carry the new address and old ones still say what they said.
+
 **Every change is one transaction.** Recording a payment, updating the balance, writing the history entry and queuing the receipt either all happen or none do. A bank deposit split across three invoices is applied in full or not at all.
 
 **The log cannot drift from the books.** An audit line is written inside the transaction that makes the change. If a deposit split across three invoices fails on the third, the first two payments and their log lines are undone together.

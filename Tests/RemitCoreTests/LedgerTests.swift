@@ -107,6 +107,42 @@ import Testing
         #expect(failure { _ = try w.ledger.sendInvoice(free.id, deliver: false) }?.message.contains("nothing to pay") == true)
     }
 
+    @Test func anIssuedInvoiceKeepsTheNamesAndAddressesItWentOutWith() throws {
+        let w = try World()
+        var s = w.ledger.settings
+        s.businessName = "Old Name Ltd"; s.businessAddress = "1 First Street"; s.taxNumber = "GB1"
+        try w.ledger.updateSettings(s)
+        let c = try w.ledger.createCustomer(.init(name: "Acme Ltd", email: "ap@acme.example", address: "Old Yard"))
+        let sent = try w.issued(c), draft = try w.draft(c)
+        s = w.ledger.settings
+        s.businessName = "New Name Ltd"; s.businessAddress = "2 Second Street"; s.taxNumber = "GB2"
+        try w.ledger.updateSettings(s)
+        try w.ledger.updateCustomer(c.id, .init(name: "Acme Holdings", email: "new@acme.example", address: "New Yard"))
+        let old = try w.ledger.invoice(sent.id)
+        #expect(old.parties.businessName == "Old Name Ltd" && old.parties.customerAddress == "Old Yard" && old.customer.email == "new@acme.example")
+        let page = InvoicePage.render(old, settings: w.ledger.settings)
+        #expect(page.contains("Old Name Ltd") && page.contains("Old Yard") && page.contains("Tax number GB1") && !page.contains("New Yard") && !page.contains("New Name"))
+        #expect(try w.ledger.invoice(draft.id).parties.customerName == "Acme Holdings")          // a draft follows the change
+        #expect(try w.ledger.sendInvoice(draft.id).parties.businessAddress == "2 Second Street")
+    }
+
+    @Test func invoicesIssuedBeforeNamesWereKeptAreFilledInOnUpgrade() throws {
+        let dir = try scratchFolder()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        var sent: Int64 = 0, draft: Int64 = 0, customer: Int64 = 0
+        do {
+            let w = try World(path: dir + "/remit.sqlite")
+            let c = try w.ledger.createCustomer(.init(name: "Acme Ltd", email: "ap@acme.example", address: "Old Yard"))
+            customer = c.id; sent = try w.issued(c).id; draft = try w.draft(c).id
+            try rewind(w.ledger.db, to: 6)
+        }
+        let w = try World(path: dir + "/remit.sqlite")
+        #expect(try w.ledger.db.scalar("PRAGMA user_version") == Ledger.schemaVersion)
+        try w.ledger.updateCustomer(customer, .init(name: "Acme Ltd", address: "New Yard"))
+        #expect(try w.ledger.invoice(sent).parties.customerAddress == "Old Yard")
+        #expect(try w.ledger.invoice(draft).parties.customerAddress == "New Yard")
+    }
+
     @Test func aDraftLeftBehindByAnArchivedCustomerCannotBeIssued() throws {
         let w = try World()
         let c = try w.customer()
@@ -450,7 +486,7 @@ import Testing
             let d = try old.createInvoice(.init(customerId: c.id, lines: [LineInput(description: "Work", qtyMilli: 1000, unitMinor: 5_000, taxBp: 0)]))
             number = try old.sendInvoice(d.invoice.id).invoice.number
             // Put the file back to how version 1 left it.
-            try old.db.exec("ALTER TABLE invoices DROP COLUMN po_number; ALTER TABLE invoices DROP COLUMN remind_after; DROP TABLE payer_aliases; DROP TABLE audit_log; PRAGMA user_version = 1")
+            try rewind(old.db, to: 1)
         }
         let upgraded = try Ledger(path: path)
         let inv = try upgraded.invoices()[0]

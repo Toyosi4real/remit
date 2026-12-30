@@ -27,6 +27,10 @@ extension Ledger {
             poNumber: r.text("po_number"))
     }
 
+    func storeParties(_ id: Int64, _ parties: Parties) throws {
+        try db.run("UPDATE invoices SET parties = ? WHERE id = ?", [.text(String(decoding: try JSONEncoder().encode(parties), as: UTF8.self)), .int(id)])
+    }
+
     func invoiceRow(_ id: Int64) throws -> Row {
         guard let row = try db.one(Ledger.invoiceSelect + " WHERE i.id = ?", [.int(id)]) else {
             throw RemitError.notFound("no invoice with id \(id)")
@@ -54,7 +58,9 @@ extension Ledger {
             JOIN invoices i ON i.id = e.invoice_id JOIN customers c ON c.id = i.customer_id
             WHERE e.invoice_id = ? ORDER BY e.id DESC
             """, [.int(inv.id)]).map(event)
-        return InvoiceDetail(invoice: inv, customer: try customer(inv.customerId), lines: lines, taxGroups: totals.taxGroups,
+        let customer = try customer(inv.customerId)
+        let fixed = try row.optText("parties").map { try JSONDecoder().decode(Parties.self, from: Data($0.utf8)) }
+        return InvoiceDetail(invoice: inv, customer: customer, parties: fixed ?? Parties(customer, settings), lines: lines, taxGroups: totals.taxGroups,
                              payments: try payments(where: "p.invoice_id = ?", [.int(inv.id)]), events: events,
                              link: settings.baseUrl + "/i/" + inv.token, nextReminder: try upcomingReminder(for: inv))
     }
@@ -219,6 +225,7 @@ extension Ledger {
             s.nextNumber += 1
             try storeSettings(s)
             try db.run("UPDATE invoices SET status = 'open', number = ?, sent_at = ? WHERE id = ?", [.text(number), .int(now), .int(id)])
+            try storeParties(id, Parties(customer, s))
             try log(id, "issued", "Issued as \(number)")
             var delivery = "not emailed"
             if deliver {

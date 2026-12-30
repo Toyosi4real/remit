@@ -374,15 +374,15 @@ async function downloadFile(path, name) {
   });
 }
 const exportCsv = () => download('/export/invoices.csv', 'invoices.csv');
-function sheet(d, settings) {
-  const i = d.invoice, cur = i.currency;
+function sheet(d) {
+  const i = d.invoice, cur = i.currency, p = d.parties;
   const tone = { paid: 'good', overdue: 'bad', partial: 'warn', draft: '', void: '' }[i.state] ?? 'info';
   const label = { paid: 'Paid', void: 'Void', draft: 'Draft', partial: 'Partly paid', overdue: `Overdue by ${plural(i.daysOverdue, 'day')}` }[i.state] || 'Due ' + day(i.dueDay);
   const lines = text => String(text || '').split('\n').flatMap((l, k) => k ? [h('br'), l] : [l]);
   return h('div', { class: 'sheet' },
-    h('header', {}, h('div', {}, h('div', { class: 'biz' }, settings.businessName), h('div', { class: 'addr' }, lines(settings.businessAddress)), h('div', { class: 'addr' }, settings.businessEmail), settings.taxNumber ? h('div', { class: 'addr tax' }, 'Tax number ' + settings.taxNumber) : null),
+    h('header', {}, h('div', {}, h('div', { class: 'biz' }, p.businessName), h('div', { class: 'addr' }, lines(p.businessAddress)), h('div', { class: 'addr' }, p.businessEmail), p.taxNumber ? h('div', { class: 'addr tax' }, 'Tax number ' + p.taxNumber) : null),
       h('div', { class: 'meta' }, h('div', { class: 'doc' }, 'Invoice'), h('div', { class: 'no' }, i.number || 'Draft'), h('span', { class: 'pill ' + tone }, label))),
-    h('section', { class: 'parties' }, h('div', {}, h('h2', {}, 'Billed to'), h('div', { class: 'who' }, d.customer.name), h('div', { class: 'addr' }, lines(d.customer.address))),
+    h('section', { class: 'parties' }, h('div', {}, h('h2', {}, 'Billed to'), h('div', { class: 'who' }, p.customerName), h('div', { class: 'addr' }, lines(p.customerAddress))),
       h('div', { class: 'dates' }, h('div', {}, h('span', {}, 'Issued'), h('b', {}, day(i.issueDay))), h('div', {}, h('span', {}, 'Due'), h('b', {}, day(i.dueDay))), i.poNumber ? h('div', {}, h('span', {}, 'PO number'), h('b', {}, i.poNumber)) : null)),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Description'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Unit price'), h('th', { class: 'num' }, 'Tax'), h('th', { class: 'num' }, 'Amount'))),
       h('tbody', {}, d.lines.map(l => h('tr', {}, h('td', {}, l.description), h('td', { class: 'num' }, qty(l.qtyMilli)), h('td', { class: 'num' }, money(l.unitMinor, cur)), h('td', { class: 'num' }, l.taxBp ? pct(l.taxBp) : '–'), h('td', { class: 'num' }, money(l.amount, cur)))))),
@@ -396,7 +396,7 @@ function sheet(d, settings) {
     i.notes ? h('section', { class: 'notes' }, h('h2', {}, 'Notes'), h('p', {}, lines(i.notes))) : null);
 }
 async function invoiceDetail(id) {
-  const [d, settings] = await Promise.all([get('/invoices/' + id), get('/settings')]);
+  const d = await get('/invoices/' + id);
   const i = d.invoice, cur = i.currency;
   const reload = () => invoiceDetail(id);
   const post = (path, body, done) => act(() => api('POST', `/invoices/${id}/${path}`, body), done).then(r => { if (r) reload(); });
@@ -427,7 +427,7 @@ async function invoiceDetail(id) {
   const dueLine = i.status === 'open' ? `Due ${day(i.dueDay)} · ${relative(i.dueDay)}` : i.status === 'paid' ? `Paid ${day(i.paidDay)}` : i.status === 'draft' ? 'Not issued yet' : 'No longer owed';
   shell('invoices', [
     head(i.number || 'Draft invoice', h('span', {}, h('a', { href: '#/customers/' + i.customerId, style: 'text-decoration:underline' }, i.customerName)), [pill(i.state)], ['#/invoices', 'Invoices']),
-    h('div', { class: 'detail' }, sheet(d, settings),
+    h('div', { class: 'detail' }, sheet(d),
       h('div', { class: 'aside' },
         h('div', { class: 'card due-card' }, h('div', { class: 'muted small strong' }, i.status === 'open' ? 'Amount due' : i.status === 'paid' ? 'Paid in full' : 'Total'),
           h('div', { class: 'amount' }, money(i.status === 'open' ? i.balance : i.total, cur)), h('div', { class: i.state === 'overdue' ? 'error-text' : 'muted' }, dueLine),
@@ -1027,7 +1027,7 @@ async function adminProfile(host) {
         const saved = await api('PUT', '/admin/profile', next);
         state.meta.business = saved.businessName; toast('Business profile saved'); route();
       } catch (err) { if (err.status !== 401) error.textContent = err.message; }
-    } }, h('div', { class: 'card-head' }, h('h2', {}, 'Business profile'), h('span', { class: 'note' }, 'Printed on every invoice and on the page a customer opens')),
+    } }, h('div', { class: 'card-head' }, h('h2', {}, 'Business profile'), h('span', { class: 'note' }, 'Printed on every invoice you issue from now on')),
       h('div', { class: 'body stack' },
         h('div', { class: 'row' }, field('Business name', f.businessName), field('Business email', f.businessEmail)),
         field('Business address', f.businessAddress), field('Tax number', f.taxNumber, 'printed under your address; leave empty to print nothing'),

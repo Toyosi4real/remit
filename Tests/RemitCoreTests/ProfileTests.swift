@@ -15,11 +15,11 @@ import Testing
             let w = try World(path: path)
             invoiceId = try w.issued(try w.customer(), 9_000).id
             // Back to version 4: no audit log, and settings without the newer field.
-            try w.ledger.db.exec("DROP TABLE audit_log; PRAGMA user_version = 4")
+            try rewind(w.ledger.db, to: 4)
             try w.ledger.db.run("UPDATE settings SET value = ? WHERE key = 'settings'", [.text(ProfileTests.olderSettings)])
         }
         let w = try World(path: path)
-        #expect(try w.ledger.db.scalar("PRAGMA user_version") == 6)
+        #expect(try w.ledger.db.scalar("PRAGMA user_version") == Ledger.schemaVersion)
         var expected = Settings()
         expected.businessName = "Harbour & Pine Studio"; expected.businessAddress = "2 Pine Quay\nLiverpool"
         expected.businessEmail = "accounts@harbour.example"; expected.currency = "GBP"; expected.timezone = "Europe/London"
@@ -44,7 +44,7 @@ import Testing
         defer { try? FileManager.default.removeItem(atPath: dir) }
         do {
             let old = try Ledger(path: dir + "/remit.sqlite")
-            try old.db.exec("PRAGMA user_version = 5")
+            try rewind(old.db, to: 5)
             #expect(try old.db.scalar("SELECT COUNT(*) FROM settings") == 0)
         }
         let w = try World(path: dir + "/remit.sqlite")
@@ -103,11 +103,15 @@ import Testing
         p.businessName = "Northwind & Co"; p.businessAddress = "1 Dock Road\nBristol"; p.taxNumber = "GB <123>"
         p.paymentInstructions = "Sort code 00-00-00\nAccount 00000000"
         try w.ledger.updateProfile(p)
-        let page = api.handle(HTTPRequest(method: "GET", path: "/i/" + inv.token))!.text
+        // Where to pay is current on every unpaid invoice; who it is from is fixed when it is issued.
+        let first = api.handle(HTTPRequest(method: "GET", path: "/i/" + inv.token))!.text
+        #expect(first.contains("Sort code 00-00-00<br>Account 00000000") && !first.contains("Northwind"))
+        let next = try w.issued(try w.customer("Second Ltd"))
+        let page = api.handle(HTTPRequest(method: "GET", path: "/i/" + next.token))!.text
         #expect(page.contains("<div class=\"biz\">Northwind &amp; Co</div>") && page.contains("1 Dock Road<br>Bristol"))
         #expect(page.contains("<div class=\"addr tax\">Tax number GB &lt;123&gt;</div>"))
-        #expect(page.contains("<h2>How to pay</h2><p>Sort code 00-00-00<br>Account 00000000</p><p>Reference: <b>INV-0001</b></p>"))
-        #expect(page.contains("<title>Invoice INV-0001 · Northwind &amp; Co</title>"))
+        #expect(page.contains("<h2>How to pay</h2><p>Sort code 00-00-00<br>Account 00000000</p><p>Reference: <b>INV-0002</b></p>"))
+        #expect(page.contains("<title>Invoice INV-0002 · Northwind &amp; Co</title>"))
     }
 
     @Test func theProfileIsReadAndSavedOverHTTP() throws {

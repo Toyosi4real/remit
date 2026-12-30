@@ -46,6 +46,16 @@ struct World {
     func reload(_ i: Invoice) throws -> Invoice { try ledger.invoice(i.id).invoice }
 }
 
+/// Takes a database back to how an older version left it, by removing what each later version added.
+func rewind(_ db: Database, to version: Int) throws {
+    if version < 7 { try db.exec("ALTER TABLE invoices DROP COLUMN parties") }
+    if version < 5 { try db.exec("DROP TABLE audit_log") }
+    if version < 4 { try db.exec("DROP TABLE payer_aliases") }
+    if version < 3 { try db.exec("ALTER TABLE invoices DROP COLUMN po_number") }
+    if version < 2 { try db.exec("ALTER TABLE invoices DROP COLUMN remind_after") }
+    try db.exec("PRAGMA user_version = \(version)")
+}
+
 func failure(_ body: () throws -> Void) -> RemitError? {
     do { try body(); return nil } catch let e as RemitError { return e } catch { return RemitError.invalid("unexpected: \(error)") }
 }
