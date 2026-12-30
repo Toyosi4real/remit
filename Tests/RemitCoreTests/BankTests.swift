@@ -160,6 +160,21 @@ import Testing
         #expect(failure { try w.ledger.importStatement(name: "s.csv", csv: "Date,Value Date,Details\n2026-03-12,2026-03-13,ACME\n") }?.message.hasPrefix("no amount column") == true)
     }
 
+    @Test func readsDatesWithAMonthsNameOrTheYearFirst() throws {
+        for text in ["14 Mar 2026", "14-MAR-26", "14 March 2026", "Mar 14, 2026", "2026/03/14", "2026.3.14", "14/03/2026 09:30", "2026-03-14T09:30:00Z"] {
+            #expect(Ledger.parseDate(text, order: "dmy") == day("2026-03-14"), "\(text)")
+        }
+        #expect(Ledger.parseDate("1 Sept 2026", order: "dmy") == day("2026-09-01"))
+        for text in ["31 Feb 2026", "14 Mars 2026", "14 Ma 2026", "Mar 2026", "14 Mar", "2026/13/01", "Mar Mar 2026", ""] {
+            #expect(Ledger.parseDate(text, order: "dmy") == nil, "\(text)")
+        }
+        // 3 April could be 4 March in figures, but not by name: nothing to ask about.
+        let w = try World("2026-04-20")
+        let r = try w.ledger.importStatement(name: "s.csv", csv: "date,description,amount\n03 Apr 2026,ACME,80.00\n2026/04/05,ACME,90.00\n")
+        #expect(r.added == 2)
+        #expect(try w.ledger.bankLines().map(\.day) == [day("2026-04-05"), day("2026-04-03")])
+    }
+
     @Test func refusesToGuessAmbiguousDates() throws {
         let w = try World("2026-03-20")
         let csv = "date,description,amount\n03/04/2026,A,1.00\n05/06/2026,B,2.00\n"

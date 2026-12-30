@@ -296,14 +296,35 @@ extension Ledger {
         return nil
     }
 
+    private static func dateWords(_ raw: String) -> [Substring] {
+        raw.split(whereSeparator: { $0 == "/" || $0 == "." || $0 == "-" || $0 == "," || $0.isWhitespace })
+    }
+
+    /// 3 for "Mar", "march" or "MARCH"; nil for anything that is not the start of an English month's name.
+    private static func month(named word: Substring) -> Int? {
+        guard word.count >= 3, word.allSatisfy(\.isLetter) else { return nil }
+        let names = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+        return names.firstIndex { $0.hasPrefix(word.lowercased()) || word.lowercased() == "sept" && $0 == "september" }.map { $0 + 1 }
+    }
+
     static func parseDate(_ raw: String, order: String) -> Day? {
         let s = raw.trimmingCharacters(in: .whitespaces).prefix(10)
         if let d = Day(String(s)) { return d }
-        let parts = raw.trimmingCharacters(in: .whitespaces).split(whereSeparator: { $0 == "/" || $0 == "." || $0 == "-" || $0 == " " }).prefix(3).compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
-        var year = parts[2]
+        let words = dateWords(raw)
+        guard words.count >= 3 else { return nil }
+        var year: Int, m: Int, d: Int
+        if let at = words.prefix(2).firstIndex(where: { month(named: $0) != nil }) {
+            // "14 Mar 2026", "14-MAR-26" or "March 14, 2026": the name settles the order.
+            guard let day = Int(words[1 - at]), let y = Int(words[2]) else { return nil }
+            (year, m, d) = (y, month(named: words[at])!, day)
+        } else {
+            let parts = words.prefix(3).compactMap { Int($0) }
+            guard parts.count == 3 else { return nil }
+            if words[0].count == 4 { (year, m, d) = (parts[0], parts[1], parts[2]) }           // "2026/03/14"
+            else if order == "mdy" { (year, m, d) = (parts[2], parts[0], parts[1]) }
+            else { (year, m, d) = (parts[2], parts[1], parts[0]) }
+        }
         if year < 100 { year += 2000 }
-        let (d, m) = order == "mdy" ? (parts[1], parts[0]) : (parts[0], parts[1])
         guard year >= 1970, year <= 2200, m >= 1, m <= 12, d >= 1, d <= Day.daysIn(year: year, month: m) else { return nil }
         return Day(year: year, month: m, day: d)
     }
@@ -340,8 +361,9 @@ extension Ledger {
             for row in rows.dropFirst() where dateCol < row.count {
                 let raw = row[dateCol].trimmingCharacters(in: .whitespaces)
                 if Day(String(raw.prefix(10))) != nil { continue }
-                let p = raw.split(whereSeparator: { $0 == "/" || $0 == "." || $0 == "-" || $0 == " " }).prefix(2).compactMap { Int($0) }
-                guard p.count == 2 else { continue }
+                let words = Ledger.dateWords(raw)
+                let p = words.prefix(2).compactMap { Int($0) }
+                guard p.count == 2, words[0].count <= 2 else { continue }        // a month's name or a leading year is clear already
                 slashed = true
                 if p[0] > 12 { dayFirst = true }
                 if p[1] > 12 { monthFirst = true }
