@@ -196,6 +196,14 @@ import Testing
         #expect(mixed.added == 1 && mixed.errors.count == 1)
     }
 
+    @Test func skipsTheAccountDetailsAboveTheTable() throws {
+        let w = try World("2026-03-20")
+        let csv = "Account name:,Harbour & Pine, business\r\nStatement date:,20 Mar 2026\r\n\r\nDate;Description;Amount\r\n2026-03-12;ACME;80.00\r\nTotal;;80.00\r\n"
+        let r = try w.ledger.importStatement(name: "s.csv", csv: csv, autoMatch: false)
+        #expect(r.added == 1 && r.errors == ["row 6: “Total” is not a date"])            // numbered as in the file
+        #expect(failure { try w.ledger.importStatement(name: "s.csv", csv: "hello\nworld\n") }?.message.hasPrefix("no date column") == true)
+    }
+
     @Test func refusesToGuessAmbiguousDates() throws {
         let w = try World("2026-03-20")
         let csv = "date,description,amount\n03/04/2026,A,1.00\n05/06/2026,B,2.00\n"

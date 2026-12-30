@@ -365,12 +365,27 @@ extension Ledger {
     /// `dateOrder` is "auto", "dmy" or "mdy"; auto refuses a file whose dates could be read either way.
     @discardableResult
     public func importStatement(name: String, csv: String, currency: String? = nil, dateOrder: String = "auto", autoMatch: Bool = true) throws -> ImportResult {
-        let rows = CSV.parse(csv)
+        // Many exports begin with the account's name and number. The table starts at the first line that names its columns.
+        var skipped = 0
+        var table = Substring(csv)
+        var rest = table
+        for n in 0..<30 {
+            let line = rest.prefix { !$0.isNewline }
+            let names = (CSV.parse(String(line)).first ?? []).map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            if names.count >= 3, Ledger.column(names, ["date", "posted"]) != nil,
+               Ledger.column(names, ["amount", "value", "credit", "paid in", "money in", "deposit"], not: "date") != nil {
+                skipped = n; table = rest
+                break
+            }
+            guard line.endIndex < rest.endIndex else { break }
+            rest = rest[rest.index(after: line.endIndex)...]
+        }
+        let rows = CSV.parse(String(table))
         guard rows.count >= 2 else { throw RemitError.invalid("the file needs a header row and at least one transaction") }
         guard rows.count <= 20_001 else { throw RemitError.invalid("a statement can have at most 20,000 rows") }
         let header = rows[0].map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         guard let dateCol = Ledger.column(header, ["date", "transaction date", "posted", "booking date", "value date"]) else {
-            throw RemitError.invalid("no date column found; the first row must name the columns (date, description, amount)")
+            throw RemitError.invalid("no date column found; a row must name the columns (date, description, amount)")
         }
         let amountCol = Ledger.column(header, ["amount", "value"], not: "date")      // "value date" is not an amount
         let creditCol = Ledger.column(header, ["credit", "paid in", "money in", "deposit"])
@@ -418,7 +433,7 @@ extension Ledger {
             let importId = try db.run("INSERT INTO bank_imports(name, at, added, duplicates) VALUES(?,?,0,0)", [.text(String(name.prefix(200))), .int(now)])
             var seen: [String: Int] = [:]
             for (index, row) in rows.dropFirst().enumerated() {
-                let n = index + 2
+                let n = index + 2 + skipped
                 func cell(_ i: Int?) -> String { i.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil } ?? "" }
                 func problem(_ m: String) { if result.errors.count < 20 { result.errors.append("row \(n): \(m)") } }
                 guard let day = Ledger.parseDate(cell(dateCol), order: order) else { problem("“\(cell(dateCol))” is not a date"); continue }
