@@ -131,6 +131,21 @@ final class Database {
         return n
     }
 
+    /// All or nothing for one part of a transaction: if `body` throws, only its own changes are undone and the
+    /// transaction around it carries on.
+    func savepoint<T>(_ body: () throws -> T) throws -> T {
+        precondition(depth > 0, "a savepoint belongs inside a transaction")
+        try exec("SAVEPOINT part")
+        do {
+            let result = try body()
+            try exec("RELEASE part")
+            return result
+        } catch {
+            try? exec("ROLLBACK TO part; RELEASE part")
+            throw error
+        }
+    }
+
     /// All or nothing. A transaction inside a transaction joins the outer one.
     func tx<T>(_ body: () throws -> T) throws -> T {
         if depth > 0 { return try body() }

@@ -116,34 +116,51 @@ extension Ledger {
 
     /// Creates every invoice that has fallen due on a schedule. After downtime it catches up one period at a
     /// time, each dated for its own period, and stops at 36 periods so a mistyped start date cannot flood a customer.
+    ///
+    /// A schedule that cannot bill is paused and written up in the audit log, and the run carries on: one bad
+    /// schedule must never stop everyone else's invoices and reminders.
     func runSchedules() throws -> Int {
         let today = self.today
         var made = 0
         for row in try db.query("SELECT s.*, c.archived FROM schedules s JOIN customers c ON c.id = s.customer_id WHERE s.active = 1 AND s.next_day <= ?", [.of(today)]) {
             if row.bool("archived") { continue }
             let id = row.int("id")
-            let s = try schedule(id)
-            var next = s.nextDay
-            var rounds = 0
-            var active = true
-            while active, next <= today, rounds < 36 {
-                let created = try createInvoice(
-                    InvoiceInput(customerId: s.customerId, issueDay: next, dueDay: next.adding(days: Int(s.termsDays)),
-                                 lines: s.lines, discount: s.discount, notes: s.notes),
-                    scheduleId: id)
-                if s.autoSend {
-                    let hasEmail = !(try customer(s.customerId)).email.isEmpty
-                    try sendInvoice(created.invoice.id, deliver: hasEmail)
-                }
-                made += 1
-                rounds += 1
-                next = Ledger.advance(next, interval: s.interval, anchor: Int(row.int("anchor")))
-                if let end = s.endDay, next > end { active = false }
+            do {
+                made += try step { try bill(id, anchor: Int(row.int("anchor")), today: today) }
+            } catch let problem as RemitError {
+                try db.run("UPDATE schedules SET active = 0 WHERE id = ?", [.int(id)])
+                try audit("schedule.paused", id: id, label: row.text("name"), "Paused: its invoice could not be created (\(problem.message))",
+                          before: "active", after: "paused")
+            } catch is DecodingError {
+                try db.run("UPDATE schedules SET active = 0 WHERE id = ?", [.int(id)])
+                try audit("schedule.paused", id: id, label: row.text("name"), "Paused: its saved lines cannot be read", before: "active", after: "paused")
             }
-            try db.run("UPDATE schedules SET next_day = ?, active = ?, generated = generated + ? WHERE id = ?",
-                       [.of(next), .of(active), .of(rounds), .int(id)])
         }
         return made
+    }
+
+    /// Bills one schedule up to today and moves it on. Returns how many invoices it created.
+    private func bill(_ id: Int64, anchor: Int, today: Day) throws -> Int {
+        let s = try schedule(id)
+        var next = s.nextDay
+        var rounds = 0
+        var active = true
+        while active, next <= today, rounds < 36 {
+            let created = try createInvoice(
+                InvoiceInput(customerId: s.customerId, issueDay: next, dueDay: next.adding(days: Int(s.termsDays)),
+                             lines: s.lines, discount: s.discount, notes: s.notes),
+                scheduleId: id)
+            if s.autoSend {
+                let hasEmail = !(try customer(s.customerId)).email.isEmpty
+                try sendInvoice(created.invoice.id, deliver: hasEmail)
+            }
+            rounds += 1
+            next = Ledger.advance(next, interval: s.interval, anchor: anchor)
+            if let end = s.endDay, next > end { active = false }
+        }
+        try db.run("UPDATE schedules SET next_day = ?, active = ?, generated = generated + ? WHERE id = ?",
+                   [.of(next), .of(active), .of(rounds), .int(id)])
+        return rounds
     }
 
     // MARK: Reminder rules

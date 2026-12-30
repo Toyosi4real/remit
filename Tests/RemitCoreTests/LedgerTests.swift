@@ -501,6 +501,28 @@ import Testing
         #expect(try w.ledger.tick().invoicesGenerated == 1)
     }
 
+    @Test func oneScheduleThatCannotBillDoesNotStopTheRest() throws {
+        let w = try World("2026-03-01")
+        let acme = try w.customer()
+        let owed = try w.issued(acme, due: "2026-03-09")
+        let bad = try retainer(w, acme, next: "2026-03-10")
+        let good = try retainer(w, try w.customer("Globex", email: "ap@globex.example"), next: "2026-03-10")
+        // A row saved by a build that did not check notes: every invoice made from it is refused.
+        try w.ledger.db.run("UPDATE schedules SET notes = ? WHERE id = ?", [.text(String(repeating: "x", count: 2001)), .int(bad.id)])
+        w.go("2026-03-10")
+        let result = try w.ledger.tick()
+        #expect(result.invoicesGenerated == 1 && result.remindersSent == 1)       // Globex is billed and the overdue invoice is chased
+        #expect(try w.ledger.invoices().map(\.customerName).sorted() == ["Acme Ltd", "Globex"])
+        #expect(try w.ledger.schedule(good.id).nextDay == day("2026-04-10"))
+        let paused = try w.ledger.schedule(bad.id)
+        #expect(!paused.active && paused.nextDay == day("2026-03-10") && paused.generated == 0)
+        let note = try w.ledger.auditLog(AuditFilter(action: "schedule.paused")).entries
+        #expect(note.count == 1 && note[0].actor == "automation" && note[0].summary.contains("notes can be 2,000 characters"))
+        // The number the failed invoice would have taken was not used up.
+        #expect(try w.ledger.invoices().compactMap(\.number).sorted() == [owed.number!, "INV-0002"])
+        #expect(try w.ledger.tick() == TickResult())
+    }
+
     @Test func billsOnTheDayAndNotBefore() throws {
         let w = try World("2026-03-10")
         let s = try retainer(w, try w.customer(), next: "2026-03-15")

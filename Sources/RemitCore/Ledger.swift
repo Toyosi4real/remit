@@ -63,6 +63,14 @@ public final class Ledger: @unchecked Sendable {
         }
     }
 
+    /// Like `write`, for one step of a larger change: a failure undoes this step alone.
+    func step<T>(_ body: () throws -> T) throws -> T {
+        do { return try db.savepoint(body) } catch {
+            cachedSettings = nil
+            throw error
+        }
+    }
+
     /// Writes a complete, consistent copy of the books to a new file. Safe while a server is running:
     /// SQLite takes the copy from a single read snapshot.
     public func backup(to path: String) throws {
