@@ -65,7 +65,10 @@ function plain(minor, cur) {
 }
 /** "1,234.5" -> 123450. Works on the digits as text, so no amount is ever rounded by floating point. */
 function parseDecimal(text, places) {
-  const s = String(text).trim().replace(/[,\s]/g, '');
+  const typed = String(text).trim().replace(/\s/g, '');
+  // A comma may only separate thousands: "12,50" is refused rather than read as 1,250.
+  if (typed.includes(',') && !/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(typed)) return null;
+  const s = typed.replace(/,/g, '');
   if (!/^\d*(\.\d*)?$/.test(s) || !/\d/.test(s)) return null;
   let [whole, frac = ''] = s.split('.');
   frac = frac.replace(/0+$/, '');

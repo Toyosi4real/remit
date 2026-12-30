@@ -21,6 +21,17 @@ import Testing
         #expect(failure { _ = try Money.parse("99999999999999", currency: "USD") } != nil)
     }
 
+    @Test func aCommaIsNeverReadAsADecimalPoint() throws {
+        // "12,50" is how half of Europe writes twelve and a half. Reading it as 1,250 would be a hundred times wrong.
+        for text in ["12,50", "1250,00", "1,2345", "1,23", ",500", "1,,000", "1234,567", "0,5"] {
+            #expect(failure { _ = try Money.parse(text, currency: "USD") }?.message.contains("comma") == true, "\(text)")
+        }
+        #expect(try Money.parse("1,250", currency: "USD") == 125_000)
+        #expect(try Money.parse("12,345,678.90", currency: "USD") == 1_234_567_890)
+        #expect(try Money.parse("€1,000", currency: "EUR") == 100_000)
+        #expect(try Money.parse("100,000", currency: "JPY") == 100_000)
+    }
+
     @Test func respectsEachCurrencysPrecision() throws {
         #expect(try Money.parse("1500", currency: "JPY") == 1500)
         #expect(try Money.parse("1.234", currency: "KWD") == 1234)

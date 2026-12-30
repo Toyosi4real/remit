@@ -53,7 +53,15 @@ public enum Money {
         if s.hasPrefix("-") { negative = !negative; s.removeFirst() }
         let parts = s.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count <= 2, !s.isEmpty else { throw RemitError.invalid("“\(text)” is not an amount") }
-        let whole = parts[0].replacingOccurrences(of: ",", with: "")
+        // A comma only ever separates thousands. "12,50" is somebody's twelve and a half, not 1,250, so it is
+        // refused outright: guessing either way would put a wrong amount in the books.
+        let groups = parts[0].split(separator: ",", omittingEmptySubsequences: false)
+        if groups.count > 1 {
+            guard (1...3).contains(groups[0].count), groups.dropFirst().allSatisfy({ $0.count == 3 }) else {
+                throw RemitError.invalid("“\(text)” has a comma that does not separate thousands; write decimals with a point, like 12.50")
+            }
+        }
+        let whole = groups.joined()
         let frac = parts.count == 2 ? String(parts[1]) : ""
         guard whole.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }), frac.utf8.allSatisfy({ $0 >= 48 && $0 <= 57 }),
               !(whole.isEmpty && frac.isEmpty), whole.count <= 13
