@@ -614,6 +614,33 @@ import Testing
         #expect(try w.ledger.schedule(s.id).nextDay == day("2026-05-07"))      // not 31 May, the day the weekly run began
     }
 
+    @Test func aPausedScheduleDoesNotBillThePauseWhenItResumes() throws {
+        let w = try World("2026-01-31")
+        let c = try w.customer()
+        let s = try retainer(w, c, next: "2026-01-31")
+        _ = try w.ledger.tick()                                          // January is billed; next is 28 February
+        func set(_ active: Bool, end: String? = nil) throws -> Schedule {
+            try w.ledger.updateSchedule(s.id, .init(customerId: c.id, name: "Retainer", interval: "monthly", nextDay: day("2026-02-28"),
+                                                    endDay: end.map(day), lines: [w.line(1_000)], active: active))
+        }
+        _ = try set(false)
+        w.go("2026-07-15")
+        #expect(try w.ledger.tick().invoicesGenerated == 0)
+        #expect(failure { _ = try set(true, end: "2026-04-15") }?.message.contains("ended on 15 April 2026") == true)
+        #expect(try set(true).nextDay == day("2026-06-30"))
+        #expect(try w.ledger.tick().invoicesGenerated == 1)              // June only, not February to June
+        #expect(try w.ledger.schedule(s.id).nextDay == day("2026-07-31"))
+    }
+
+    @Test func resumingBeforeTheNextDateChangesNothing() throws {
+        let w = try World("2026-03-10")
+        let c = try w.customer()
+        let s = try retainer(w, c, next: "2026-03-20")
+        let input = { (active: Bool) in ScheduleInput(customerId: c.id, name: "Retainer", interval: "monthly", nextDay: day("2026-03-20"), lines: [w.line(1_000)], active: active) }
+        _ = try w.ledger.updateSchedule(s.id, input(false))
+        #expect(try w.ledger.updateSchedule(s.id, input(true)).nextDay == day("2026-03-20"))
+    }
+
     @Test func canLeaveDraftsForReview() throws {
         let w = try World("2026-03-10")
         _ = try retainer(w, try w.customer(), next: "2026-03-10", auto: false)

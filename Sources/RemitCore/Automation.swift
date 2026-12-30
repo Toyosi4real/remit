@@ -91,10 +91,20 @@ extension Ledger {
             // A weekly schedule has no day of the month to keep, so one that stops being weekly takes its next date's.
             let keep = input.nextDay == existing.nextDay && (existing.interval != "weekly" || input.interval == "weekly")
             let anchor = keep ? Int(try db.scalar("SELECT anchor FROM schedules WHERE id = ?", [.int(id)])) : input.nextDay.civil.day
+            // Switched back on after a pause: only the latest missed date is billed, not every one the pause covered.
+            var next = input.nextDay
+            if !existing.active, input.active == true, next == existing.nextDay {
+                while true {
+                    let following = Ledger.advance(next, interval: input.interval, anchor: anchor)
+                    if following > today { break }
+                    next = following
+                }
+                if let end = input.endDay, next > end { throw RemitError.invalid("this schedule ended on \(end.long); move its end date before switching it on") }
+            }
             try db.run("""
                 UPDATE schedules SET customer_id=?, name=?, interval=?, anchor=?, next_day=?, end_day=?, terms_days=?, auto_send=?,
                   lines=?, discount_kind=?, discount_value=?, notes=?, active=? WHERE id=?
-                """, [.int(input.customerId), .text(c.name), .text(input.interval), .of(anchor), .of(input.nextDay), .of(input.endDay),
+                """, [.int(input.customerId), .text(c.name), .text(input.interval), .of(anchor), .of(next), .of(input.endDay),
                       .int(c.terms), .of(input.autoSend ?? existing.autoSend), .text(c.lines), .text(discount.kind),
                       .int(discount.value), .text(c.notes), .of(input.active ?? existing.active), .int(id)])
             let saved = try schedule(id)

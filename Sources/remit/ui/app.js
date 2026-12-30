@@ -693,7 +693,8 @@ async function recurring() {
     dialog({ title: s ? 'Edit schedule' : 'New recurring invoice', wide: true, submit: s ? 'Save changes' : 'Create schedule',
       hint: 'On each date a new invoice is created from these lines. A schedule on the 31st uses the last day of shorter months.',
       body: [h('div', { class: 'row' }, field('Customer', pick), field('Name', name)), h('div', { class: 'row' }, field('Repeats', interval), field('Next invoice', next), field('Ends', end, 'optional'), field('Terms', terms, 'days')), host,
-        h('div', { style: 'display:flex;gap:20px;flex-wrap:wrap' }, h('label', { class: 'check' }, auto, 'Issue and email automatically'), h('label', { class: 'check' }, active, 'Active'))],
+        h('div', { style: 'display:flex;gap:20px;flex-wrap:wrap' }, h('label', { class: 'check' }, auto, 'Issue and email automatically'), h('label', { class: 'check' }, active, 'Active')),
+        s && !s.active && s.nextDay < state.meta.today ? h('p', { class: 'muted small' }, 'Paused past its next date. Switching it on creates one invoice, for the latest date missed. To skip that one too, choose a later next invoice date.') : null],
       onSubmit: async () => {
         const input = { customerId: customer.id, name: name.value, interval: interval.value, nextDay: next.value, endDay: end.value || undefined, termsDays: Number(terms.value), autoSend: auto.checked, active: active.checked, lines: editor.read(), discount: s ? s.discount : undefined, notes: s ? s.notes : '' };
         if (!input.nextDay) throw new Error('Choose the date of the next invoice');
