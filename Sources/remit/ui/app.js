@@ -164,6 +164,10 @@ function dialog({ title, body, submit = 'Save', danger = false, wide = false, on
 const confirmDialog = (title, text, submit, onSubmit) => dialog({ title, body: h('p', {}, text), submit, danger: true, onSubmit });
 const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {}, label, hint ? h('span', { class: 'hint' }, ' · ' + hint) : null), input);
 
+/** A table row that opens a page wherever it is clicked. The link in its first cell does the real work: it is what the keyboard
+ *  reaches, what a screen reader announces, and what opens in a new tab. */
+const rowTo = href => ({ class: 'link', onclick: e => { if (!e.target.closest('a')) e.metaKey || e.ctrlKey ? window.open(href, '_blank', 'noopener') : location.hash = href; } });
+
 // ---------- shell ----------
 const NAV = [
   ['', 'Overview', 'home'], ['invoices', 'Invoices', 'doc'], ['customers', 'Customers', 'users'], ['recurring', 'Recurring', 'repeat'],
@@ -347,8 +351,8 @@ async function invoiceList(params) {
     const rows = all.filter(i => matches(i, tab) && (!q || (i.number || 'draft').toLowerCase().includes(q) || i.customerName.toLowerCase().includes(q) || i.poNumber.toLowerCase().includes(q)));
     fill(body, rows.length ? h('table', { class: 'table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Customer'), h('th', { class: 'hide-sm' }, 'Issued'), h('th', {}, 'Due'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Total'), h('th', { class: 'num hide-sm' }, 'Balance'))),
-      h('tbody', {}, rows.map(i => h('tr', { class: 'link', tabindex: '0', onclick: () => location.hash = '#/invoices/' + i.id, onkeydown: e => { if (e.key === 'Enter') location.hash = '#/invoices/' + i.id; } },
-        h('td', { class: 'strong' }, i.number || 'Draft'), h('td', {}, i.customerName), h('td', { class: 'muted hide-sm' }, day(i.issueDay)),
+      h('tbody', {}, rows.map(i => h('tr', rowTo('#/invoices/' + i.id),
+        h('td', { class: 'strong' }, h('a', { href: '#/invoices/' + i.id }, i.number || 'Draft')), h('td', {}, i.customerName), h('td', { class: 'muted hide-sm' }, day(i.issueDay)),
         h('td', {}, day(i.dueDay), i.status === 'open' ? h('div', { class: 'small ' + (i.state === 'overdue' ? 'error-text' : 'muted') }, relative(i.dueDay)) : null),
         h('td', {}, pill(i.state)), h('td', { class: 'num strong' }, money(i.total, i.currency)), h('td', { class: 'num hide-sm' }, i.status === 'open' ? money(i.balance, i.currency) : '–')))))
       : h('div', { class: 'empty' }, h('b', {}, all.length ? 'No invoices match' : 'No invoices yet'), all.length ? 'Try another filter or search.' : 'Create your first invoice to start getting paid.',
@@ -680,8 +684,8 @@ async function customerList() {
     const rows = all.filter(c => showArchived || !c.customer.archived);
     fill(body, rows.length ? h('table', { class: 'table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Customer'), h('th', { class: 'hide-sm' }, 'Email'), h('th', {}, 'Usually pays'), h('th', { class: 'num hide-sm' }, 'Invoices'), h('th', { class: 'num' }, 'Outstanding'), h('th', { class: 'num hide-sm' }, 'Overdue'))),
-      h('tbody', {}, rows.map(c => h('tr', { class: 'link', tabindex: '0', onclick: () => location.hash = '#/customers/' + c.customer.id, onkeydown: e => { if (e.key === 'Enter') location.hash = '#/customers/' + c.customer.id; } },
-        h('td', { class: 'strong' }, c.customer.name, c.customer.archived ? h('span', { class: 'pill plain', style: 'margin-left:8px' }, 'Archived') : null),
+      h('tbody', {}, rows.map(c => h('tr', rowTo('#/customers/' + c.customer.id),
+        h('td', { class: 'strong' }, h('a', { href: '#/customers/' + c.customer.id }, c.customer.name), c.customer.archived ? h('span', { class: 'pill plain', style: 'margin-left:8px' }, 'Archived') : null),
         h('td', { class: 'muted hide-sm' }, c.customer.email || 'No email'), h('td', {}, lateChip(c.averageDaysLate)), h('td', { class: 'num hide-sm' }, c.invoiceCount),
         h('td', { class: 'num strong' }, money(c.outstanding, c.customer.currency)), h('td', { class: 'num hide-sm ' + (c.overdue ? 'error-text' : 'muted') }, c.overdue ? money(c.overdue, c.customer.currency) : '–')))))
       : h('div', { class: 'empty' }, h('b', {}, 'No customers yet'), 'Add the people and companies you bill.'));
@@ -710,8 +714,8 @@ async function customerDetail(id) {
     h('div', { class: 'detail' },
       h('div', { class: 'card table-wrap' }, p.invoices.length ? h('table', { class: 'table' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Due'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Total'))),
-        h('tbody', {}, p.invoices.map(i => h('tr', { class: 'link', tabindex: '0', onclick: () => location.hash = '#/invoices/' + i.id, onkeydown: e => { if (e.key === 'Enter') location.hash = '#/invoices/' + i.id; } },
-          h('td', { class: 'strong' }, i.number || 'Draft'), h('td', {}, day(i.dueDay)), h('td', {}, pill(i.state)), h('td', { class: 'num strong' }, money(i.total, cur))))))
+        h('tbody', {}, p.invoices.map(i => h('tr', rowTo('#/invoices/' + i.id),
+          h('td', { class: 'strong' }, h('a', { href: '#/invoices/' + i.id }, i.number || 'Draft')), h('td', {}, day(i.dueDay)), h('td', {}, pill(i.state)), h('td', { class: 'num strong' }, money(i.total, cur))))))
         : h('div', { class: 'empty' }, h('b', {}, 'No invoices yet'), 'Nothing has been billed to this customer.')),
       h('div', { class: 'aside' }, h('div', { class: 'card' }, h('div', { class: 'body' }, h('dl', { class: 'kv' },
         h('dt', {}, 'Currency'), h('dd', {}, cur), h('dt', {}, 'Terms'), h('dd', {}, `${c.termsDays} days`),
@@ -955,8 +959,8 @@ async function reports() {
       h('div', { class: 'body' }, agingBlock(aging.totals, cur)),
       aging.rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Customer'), h('th', { class: 'num' }, 'Not due'), h('th', { class: 'num' }, '1–30'), h('th', { class: 'num' }, '31–60'), h('th', { class: 'num' }, '61–90'), h('th', { class: 'num' }, '90+'), h('th', { class: 'num' }, 'Total'))),
-        h('tbody', {}, aging.rows.map(r => h('tr', { class: 'link', tabindex: '0', onclick: () => location.hash = '#/customers/' + r.customerId, onkeydown: e => { if (e.key === 'Enter') location.hash = '#/customers/' + r.customerId; } },
-          h('td', { class: 'strong' }, r.customerName), cell(r.current), cell(r.d30), cell(r.d60), cell(r.d90), cell(r.older), h('td', { class: 'num strong' }, money(r.total, cur))))),
+        h('tbody', {}, aging.rows.map(r => h('tr', rowTo('#/customers/' + r.customerId),
+          h('td', { class: 'strong' }, h('a', { href: '#/customers/' + r.customerId }, r.customerName)), cell(r.current), cell(r.d30), cell(r.d60), cell(r.d90), cell(r.older), h('td', { class: 'num strong' }, money(r.total, cur))))),
         h('tfoot', {}, h('tr', {}, h('td', {}, 'Total'), ...['current', 'd30', 'd60', 'd90', 'older', 'total'].map(k => h('td', { class: 'num' }, money(aging.totals[k], cur))))))) : null),
     h('div', { class: 'grid two even' },
       h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Cash forecast'), h('span', { class: 'note' }, 'Due date plus how late each customer usually pays')),
