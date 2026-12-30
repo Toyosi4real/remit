@@ -473,6 +473,7 @@ async function invoiceDetail(id) {
           i.remindersPausedUntil
             ? h('div', { class: 'muted small', style: 'margin-top:8px' }, `Reminders paused until ${day(i.remindersPausedUntil, false)} · `,
                 h('button', { class: 'linkish', onclick: () => post('pause', { until: null }, 'Reminders resumed') }, 'Resume'))
+            : i.status === 'open' && !d.customer.email ? h('div', { class: 'small error-text', style: 'margin-top:8px' }, 'No reminders can be sent: ', h('a', { href: '#/customers/' + d.customer.id, style: 'text-decoration:underline' }, 'add an email address'), '.')
             : d.nextReminder ? h('div', { class: 'muted small', style: 'margin-top:8px' }, `Next reminder ${relative(d.nextReminder.day)} (${day(d.nextReminder.day, false)}) · `,
                 h('button', { class: 'linkish', onclick: pauseDialog }, 'Pause')) : null,
           h('div', { class: 'btns' }, buttons),
