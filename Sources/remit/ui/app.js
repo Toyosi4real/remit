@@ -949,6 +949,29 @@ async function reminders() {
 }
 
 // ---------- reports ----------
+/** The months and years a bookkeeper asks for, worked out from the business's own date. */
+function periods(today) {
+  const [y, m] = today.split('-').map(Number);
+  const month = (yy, mm) => { const d = new Date(Date.UTC(yy, mm - 1, 1)); return [d.toISOString().slice(0, 10), new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10)]; };
+  const quarter = Math.floor((m - 1) / 3) * 3 + 1;
+  return [['This month', [month(y, m)[0], today]], ['Last month', month(y, m - 1)], ['Last quarter', [month(y, quarter - 3)[0], month(y, quarter - 1)[1]]],
+    ['This year', [`${y}-01-01`, today]], ['Last year', [`${y - 1}-01-01`, `${y - 1}-12-31`]], ['Everything', ['', '']]];
+}
+function paymentsDialog() {
+  const from = h('input', { type: 'date' }), to = h('input', { type: 'date' });
+  const set = ([a, b]) => { from.value = a; to.value = b; };
+  const all = periods(state.meta.today);
+  set(all[1][1]);
+  dialog({ title: 'Export payments', submit: 'Download CSV', hint: 'Every payment received between two days, both included.',
+    body: [h('div', { class: 'chips' }, all.map(([label, range]) => h('button', { class: 'chip', type: 'button', onclick: () => set(range) }, label))),
+      h('div', { class: 'row' }, field('From', from, 'empty for the first'), field('To', to, 'empty for the latest'))],
+    onSubmit: async () => {
+      const q = new URLSearchParams(); if (from.value) q.set('from', from.value); if (to.value) q.set('to', to.value);
+      const csv = await get('/export/payments.csv?' + q);
+      if (csv.trim().split('\n').length < 2) throw new Error('No payments were received in that period');
+      saveAs(new Blob([csv], { type: 'text/csv' }), `payments-${from.value || 'first'}-to-${to.value || state.meta.today}.csv`);
+    } });
+}
 async function reports() {
   const [aging, forecast, cash, summary] = await Promise.all([get(withCurrency('/reports/aging')), get(withCurrency('/reports/forecast?weeks=8')), get(withCurrency('/reports/cash?months=12')), get(withCurrency('/overview')).then(o => o.summary)]);
   const cur = aging.currency;
@@ -957,7 +980,7 @@ async function reports() {
   shell('reports', [
     head('Reports', `Figures in ${cur}, as of ${day(state.meta.today)}`, [currencyPicker(summary.currencies),
       h('button', { class: 'btn', onclick: () => download(withCurrency('/export/aging.csv'), `aged-receivables-${state.meta.today}.csv`) }, icon('down'), 'Aging CSV'),
-      h('button', { class: 'btn', onclick: () => download('/export/payments.csv', `payments-${state.meta.today}.csv`) }, icon('down'), 'Payments CSV')]),
+      h('button', { class: 'btn', onclick: paymentsDialog }, icon('down'), 'Payments CSV')]),
     h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'card-head' }, h('h2', {}, 'Aged receivables'), h('span', { class: 'note' }, 'What each customer owes, by how late it is')),
       h('div', { class: 'body' }, agingBlock(aging.totals, cur)),
       aging.rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
