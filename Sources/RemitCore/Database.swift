@@ -82,7 +82,10 @@ final class Database {
             let n = Int32(i + 1)
             switch value {
             case .int(let v): sqlite3_bind_int64(stmt, n, v)
-            case .text(let v): sqlite3_bind_text(stmt, n, v, -1, Database.transient)
+            case .text(let v):
+                // SQLite would end the text at the zero byte and drop the rest without a word.
+                guard !v.utf8.contains(0) else { throw RemitError.invalid("text cannot contain a null character") }
+                sqlite3_bind_text(stmt, n, v, -1, Database.transient)
             case .null: sqlite3_bind_null(stmt, n)
             }
         }

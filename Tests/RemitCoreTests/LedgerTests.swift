@@ -539,6 +539,13 @@ import Testing
         #expect(try w.ledger.invoice(inv.id).nextReminder == nil)
     }
 
+    @Test func textWithANullCharacterIsRefusedRatherThanCutShort() throws {
+        let w = try World("2026-03-01")
+        #expect(failure { _ = try w.customer("Acme\0 Holdings") }?.kind == .invalid)
+        #expect(try w.ledger.customers(includeArchived: true).isEmpty)
+        #expect(try w.customer("Acme").name == "Acme")
+    }
+
     @Test func aReminderThatHadNoAddressGoesOutOnceThereIsOne() throws {
         let w = try World("2026-03-01")
         let acme = try w.customer(email: "")
