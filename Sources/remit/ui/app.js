@@ -407,7 +407,11 @@ async function invoiceDetail(id) {
       h('button', { class: 'btn ghost danger', onclick: () => confirmDialog('Delete this draft?', 'The draft is removed for good. It has no number, so nothing is missing from your sequence.', 'Delete draft', async () => { await api('DELETE', '/invoices/' + id); toast('Draft deleted'); location.hash = '#/invoices'; }) }, 'Delete draft'));
   }
   if (i.status === 'open') {
+    const wasEmailed = d.events.some(e => e.kind === 'emailed');
     buttons.push(h('button', { class: 'btn primary', onclick: () => paymentDialog(d, reload) }, icon('plus'), 'Record payment'),
+      h('button', { class: 'btn', disabled: !d.customer.email, title: d.customer.email ? '' : 'This customer has no email address', onclick: () => dialog({ title: wasEmailed ? 'Email this invoice again?' : 'Email this invoice?', submit: 'Send email',
+        body: h('p', {}, `${i.number} goes to ${d.customer.email} with a link to the invoice.`),
+        onSubmit: async () => { const r = await api('POST', `/invoices/${id}/email`); toast(r.events.find(e => e.kind.startsWith('email')).detail); reload(); } }) }, icon('send'), wasEmailed ? 'Email again' : 'Email invoice'),
       h('div', { class: 'split' },
         h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(d.link); toast('Customer link copied'); } catch { dialog({ title: 'Customer link', body: h('input', { type: 'text', readonly: true, value: d.link, onfocus: e => e.target.select() }) }); } } }, icon('link'), 'Copy link'),
         h('button', { class: 'btn', onclick: () => post('duplicate', undefined).then(() => {}) }, 'Duplicate')),
@@ -944,7 +948,7 @@ const AREAS = { invoice: 'Invoices', payment: 'Payments', reminder: 'Reminders',
 const ACTORS = { console: 'Console', automation: 'Automation', customer: 'Customer', system: 'System', demo: 'Sample data', 'command line': 'Command line' };
 const ACTIONS = {
   'invoice.created': ['Draft created', ''], 'invoice.edited': ['Draft edited', ''], 'invoice.deleted': ['Draft deleted', 'bad'], 'invoice.sent': ['Invoice issued', 'info'],
-  'invoice.viewed': ['Invoice viewed', 'info'], 'invoice.voided': ['Invoice voided', 'bad'], 'invoice.paid': ['Paid in full', 'good'], 'invoice.reopened': ['Invoice reopened', 'warn'],
+  'invoice.viewed': ['Invoice viewed', 'info'], 'invoice.emailed': ['Invoice emailed', 'info'], 'invoice.voided': ['Invoice voided', 'bad'], 'invoice.paid': ['Paid in full', 'good'], 'invoice.reopened': ['Invoice reopened', 'warn'],
   'payment.recorded': ['Payment recorded', 'good'], 'payment.removed': ['Payment removed', 'bad'],
   'reminder.sent': ['Reminder sent', 'warn'], 'reminder.failed': ['Reminder failed', 'bad'], 'reminder.paused': ['Reminders paused', 'warn'], 'reminder.resumed': ['Reminders resumed', 'good'],
   'reminder.paused_all': ['All reminders paused', 'warn'], 'reminder.resumed_all': ['All reminders resumed', 'good'],

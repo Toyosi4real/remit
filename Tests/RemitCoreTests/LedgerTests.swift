@@ -294,6 +294,24 @@ import Testing
         #expect(copy.invoice.issueDay == day("2026-03-10") && copy.lines.count == 1)
     }
 
+    @Test func anUnpaidInvoiceCanBeEmailedAgain() throws {
+        let w = try World()
+        let c = try w.customer()
+        w.mailer.failing = true
+        let inv = try w.issued(c)
+        w.mailer.failing = false
+        try w.ledger.updateCustomer(c.id, .init(name: c.name, email: "right@acme.example"))
+        let d = try w.ledger.emailInvoice(inv.id)
+        #expect(w.mailer.delivered.map(\.to) == ["right@acme.example"] && w.mailer.delivered[0].subject == "Invoice INV-0001 from Your business")
+        #expect(d.events[0].detail == "Emailed to right@acme.example" && d.invoice.number == "INV-0001")
+        #expect(try w.ledger.auditLog().entries[0].action == "invoice.emailed")
+        #expect(failure { try w.ledger.emailInvoice(try w.draft(c).id) }?.kind == .conflict)
+        try w.ledger.recordPayment(inv.id, .init(amount: 10_000))
+        #expect(failure { try w.ledger.emailInvoice(inv.id) }?.message.contains("nothing to ask for") == true)
+        let silent = try w.customer("No Email Ltd", email: "")
+        #expect(failure { try w.ledger.emailInvoice(try w.issued(silent).id) }?.kind == .invalid)
+    }
+
     @Test func aMailFailureNeverLosesTheInvoice() throws {
         let w = try World()
         let c = try w.customer()

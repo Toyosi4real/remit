@@ -229,17 +229,37 @@ extension Ledger {
             try log(id, "issued", "Issued as \(number)")
             var delivery = "not emailed"
             if deliver {
-                let inv = invoice(from: try invoiceRow(id), today: today)
-                let ok = try mail(to: customer.email,
-                                  subject: "Invoice \(number) from \(s.businessName)",
-                                  body: Template.render(Ledger.invoiceEmail, fields(inv, customer)),
-                                  kind: "invoice", invoiceId: id)
-                try log(id, ok ? "emailed" : "email_failed", ok ? "Emailed to \(customer.email)" : "Email to \(customer.email) failed")
-                delivery = ok ? "emailed to \(customer.email)" : "email to \(customer.email) failed"
+                delivery = try deliverInvoice(id, to: customer) ? "emailed to \(customer.email)" : "email to \(customer.email) failed"
             }
             try audit("invoice.sent", id: id, label: number,
                       "Issued to \(customer.name) for \(Money.display(row.int("total"), currency: row.text("currency"))), due \(row.day("due_day").long), \(delivery)",
                       before: "draft", after: "sent")
+            return try detail(try invoiceRow(id))
+        }
+    }
+
+    /// Emails an issued invoice and notes how that went in its history. Returns whether it was delivered.
+    private func deliverInvoice(_ id: Int64, to customer: Customer) throws -> Bool {
+        let inv = invoice(from: try invoiceRow(id), today: today)
+        let ok = try mail(to: customer.email, subject: "Invoice \(inv.number ?? "") from \(settings.businessName)",
+                          body: Template.render(Ledger.invoiceEmail, fields(inv, customer)), kind: "invoice", invoiceId: id)
+        try log(id, ok ? "emailed" : "email_failed", ok ? "Emailed to \(customer.email)" : "Email to \(customer.email) failed")
+        return ok
+    }
+
+    /// Emails an unpaid invoice again: the first attempt failed, it was issued without emailing, or the customer lost it.
+    /// Goes to the address the customer has now.
+    @discardableResult
+    public func emailInvoice(_ id: Int64) throws -> InvoiceDetail {
+        try write {
+            let row = try invoiceRow(id)
+            guard row.text("status") == "open" else {
+                throw RemitError.conflict(row.text("status") == "draft" ? "a draft has to be issued before it can be emailed" : "\(label(row)) is \(row.text("status")); there is nothing to ask for")
+            }
+            let customer = try customer(row.int("customer_id"))
+            guard !customer.email.isEmpty else { throw RemitError.invalid("\(customer.name) has no email address; add one first") }
+            let ok = try deliverInvoice(id, to: customer)
+            try audit("invoice.emailed", id: id, label: label(row), ok ? "Emailed again to \(customer.email)" : "Email to \(customer.email) failed")
             return try detail(try invoiceRow(id))
         }
     }
