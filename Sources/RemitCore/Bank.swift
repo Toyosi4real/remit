@@ -290,9 +290,9 @@ public enum Matcher {
 }
 
 extension Ledger {
-    private static func column(_ header: [String], _ names: [String]) -> Int? {
+    private static func column(_ header: [String], _ names: [String], not other: String = "\n") -> Int? {
         for name in names { if let i = header.firstIndex(of: name) { return i } }
-        for name in names { if let i = header.firstIndex(where: { $0.contains(name) }) { return i } }
+        for name in names { if let i = header.firstIndex(where: { $0.contains(name) && !$0.contains(other) }) { return i } }
         return nil
     }
 
@@ -322,7 +322,7 @@ extension Ledger {
         guard let dateCol = Ledger.column(header, ["date", "transaction date", "posted", "booking date", "value date"]) else {
             throw RemitError.invalid("no date column found; the first row must name the columns (date, description, amount)")
         }
-        let amountCol = Ledger.column(header, ["amount", "value"])
+        let amountCol = Ledger.column(header, ["amount", "value"], not: "date")      // "value date" is not an amount
         let creditCol = Ledger.column(header, ["credit", "paid in", "money in", "deposit"])
         let debitCol = Ledger.column(header, ["debit", "paid out", "money out", "withdrawal"])
         guard amountCol != nil || creditCol != nil else { throw RemitError.invalid("no amount column found (amount, or credit and debit)") }

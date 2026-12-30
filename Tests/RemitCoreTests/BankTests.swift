@@ -153,6 +153,13 @@ import Testing
         #expect(try w.ledger.bankLines().first { $0.description == "US STYLE" }?.day == day("2026-03-25"))
     }
 
+    @Test func aValueDateColumnIsNotAnAmount() throws {
+        let w = try World("2026-03-20")
+        let r = try w.ledger.importStatement(name: "s.csv", csv: "Date,Value Date,Details,Debit,Credit\n2026-03-12,2026-03-13,ACME,,80.00\n2026-03-14,2026-03-14,RENT,500.00,\n")
+        #expect(r.added == 1 && r.skippedDebits == 1 && r.errors.isEmpty)
+        #expect(failure { try w.ledger.importStatement(name: "s.csv", csv: "Date,Value Date,Details\n2026-03-12,2026-03-13,ACME\n") }?.message.hasPrefix("no amount column") == true)
+    }
+
     @Test func refusesToGuessAmbiguousDates() throws {
         let w = try World("2026-03-20")
         let csv = "date,description,amount\n03/04/2026,A,1.00\n05/06/2026,B,2.00\n"
