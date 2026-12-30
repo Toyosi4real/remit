@@ -539,6 +539,27 @@ import Testing
         #expect(try w.ledger.invoice(inv.id).nextReminder == nil)
     }
 
+    @Test func remindersWaitForTheHourWhereTheBusinessIs() throws {
+        let w = try World("2026-07-01")
+        var s = w.ledger.settings
+        s.timezone = "America/New_York"                                  // four hours behind UTC in July
+        s.remindFromHour = 9
+        try w.ledger.updateSettings(s)
+        let inv = try w.issued(try w.customer(), due: "2026-07-10")
+        let midnight = Int64(day("2026-07-11").n) * 86_400 + 4 * 3600    // the first second of 11 July in New York
+        w.box.now = midnight - 86_400 * 4 + 12 * 3600
+        #expect(try w.ledger.tick().remindersSent == 1)                  // three days before, at noon
+        w.box.now = midnight
+        #expect(try w.reload(inv).state == "overdue" && (try w.ledger.tick()) == TickResult())
+        w.box.now = midnight + 9 * 3600 - 1
+        #expect(try w.ledger.tick() == TickResult())
+        #expect(try w.ledger.tick(byHand: true).remindersSent == 1)      // someone pressed "Run now"
+        w.box.now = midnight + 86_400 * 6 + 9 * 3600
+        #expect(try w.ledger.tick().remindersSent == 1)
+        s.remindFromHour = 24
+        #expect(failure { try w.ledger.updateSettings(s) }?.kind == .invalid)
+    }
+
     @Test func anInactiveRuleIsNotSent() throws {
         let w = try World("2026-03-10")
         try w.issued(try w.customer(), 10_000, due: "2026-03-24")

@@ -16,6 +16,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var sendReceipts = true
     /// The business's tax registration (a VAT, GST or EIN number), printed on every invoice when set.
     public var taxNumber = ""
+    /// The hour, in the business's time zone, before which no reminder goes out. A day begins at midnight, and an email
+    /// about money that arrives at one minute past reads like a machine wrote it. 0 sends as soon as the day begins.
+    public var remindFromHour: Int64 = 8
     public init() {}
 
     /// Settings saved before the tax number existed, or sent by a client that does not know it, still load.
@@ -34,6 +37,7 @@ public struct Settings: Codable, Equatable, Sendable {
         paymentInstructions = try c.decode(String.self, forKey: .paymentInstructions)
         sendReceipts = try c.decode(Bool.self, forKey: .sendReceipts)
         taxNumber = try c.decodeIfPresent(String.self, forKey: .taxNumber) ?? ""
+        remindFromHour = try c.decodeIfPresent(Int64.self, forKey: .remindFromHour) ?? 0       // books from before this keep their timing
     }
 }
 

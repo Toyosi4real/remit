@@ -317,8 +317,11 @@ extension Ledger {
     /// When several rules have come due for one invoice (the server was off for a week), only the latest is sent
     /// and the earlier ones are marked skipped: a customer gets one message, not a burst. A delivery failure is
     /// retried up to three times, an hour or more apart, and then recorded as failed.
-    func runReminders() throws -> TickResult {
+    ///
+    /// Nothing goes out before the hour chosen in the settings, unless a person asked for this run.
+    func runReminders(byHand: Bool) throws -> TickResult {
         var result = TickResult()
+        guard byHand || hourOfDay() >= settings.remindFromHour else { return result }
         guard remindersPausedAt == nil else { return result }        // every reminder is on hold from the admin page
         let allRules = try reminderRules()
         let rules = allRules.filter(\.active)
@@ -378,13 +381,19 @@ extension Ledger {
         return result
     }
 
+    /// 0 to 23 on the clock where the business is.
+    private func hourOfDay() -> Int64 {
+        let offset = (TimeZone(identifier: settings.timezone) ?? TimeZone(identifier: "UTC")!).secondsFromGMT(for: Date(timeIntervalSince1970: TimeInterval(now)))
+        return (now + Int64(offset) - Int64(today.n) * 86_400) / 3600
+    }
+
     /// One pass of everything that happens on its own: recurring invoices, then reminders.
     @discardableResult
-    public func tick() throws -> TickResult {
+    public func tick(byHand: Bool = false) throws -> TickResult {
         let result = try acting(as: "automation") {
             try write {
                 let made = try runSchedules()
-                var result = try runReminders()
+                var result = try runReminders(byHand: byHand)
                 result.invoicesGenerated = made
                 return result
             }

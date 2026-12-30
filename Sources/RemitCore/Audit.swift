@@ -79,6 +79,7 @@ extension Ledger {
             change("default terms", "\(a.defaultTermsDays) days", "\(b.defaultTermsDays) days"),
             change("default tax", percent(a.defaultTaxBp), percent(b.defaultTaxBp)), change("public address", a.baseUrl, b.baseUrl),
             change("payment instructions", a.paymentInstructions, b.paymentInstructions),
+            change("reminders sent from", "\(a.remindFromHour):00", "\(b.remindFromHour):00"),
             change("receipts", a.sendReceipts ? "emailed" : "not sent", b.sendReceipts ? "emailed" : "not sent"),
         ].compactMap { $0 }
     }

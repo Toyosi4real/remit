@@ -25,6 +25,7 @@ import Testing
         expected.businessEmail = "accounts@harbour.example"; expected.currency = "GBP"; expected.timezone = "Europe/London"
         expected.numberPrefix = "HP-"; expected.nextNumber = 57; expected.defaultTermsDays = 21; expected.defaultTaxBp = 2000
         expected.paymentInstructions = "Pay by bank transfer."; expected.sendReceipts = false
+        expected.remindFromHour = 0                                  // it sent from midnight before there was a choice
         #expect(w.ledger.settings == expected && w.ledger.settings.taxNumber == "")
         // The stored record itself now carries the field, not only the copy in memory.
         let stored = try w.ledger.db.one("SELECT value FROM settings WHERE key = 'settings'")!.text("value")

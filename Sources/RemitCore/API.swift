@@ -285,7 +285,7 @@ public final class API: Sendable {
         case ("DELETE", 2, "reminders"):
             try ledger.deleteReminderRule(try id(r[1]))
             return json(Done())
-        case ("POST", 1, "tick"): return json(try ledger.tick())
+        case ("POST", 1, "tick"): return json(try ledger.tick(byHand: true))
 
         case ("GET", 1, "bank"): return json(try ledger.bankLines(state: req.query["state"]))
         case ("GET", 2, "bank") where r[1] == "payers": return json(try ledger.learnedPayers())

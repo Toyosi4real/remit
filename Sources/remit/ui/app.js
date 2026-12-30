@@ -926,6 +926,7 @@ async function settings() {
     timezone: h('input', { type: 'text', value: s.timezone, placeholder: 'Europe/London' }),
     defaultTax: h('input', { type: 'text', inputmode: 'decimal', value: String(s.defaultTaxBp / 100) }), baseUrl: h('input', { type: 'text', value: s.baseUrl }),
     sendReceipts: h('input', { type: 'checkbox', checked: s.sendReceipts }),
+    remindFromHour: h('select', {}, Array.from({ length: 24 }, (_, n) => h('option', { value: n, selected: n === s.remindFromHour }, n ? `${String(n).padStart(2, '0')}:00` : 'Midnight'))),
   };
   const error = h('p', { class: 'error-text', role: 'alert' });
   shell('settings', [
@@ -935,10 +936,10 @@ async function settings() {
       const tax = parseDecimal(f.defaultTax.value || '0', 2);
       if (tax == null) { error.textContent = 'Default tax must be a percentage, like 20'; return; }
       // Read again first, so the business profile saved from the Admin page is carried through, not overwritten.
-      try { await api('PUT', '/settings', { ...(await get('/settings')), timezone: f.timezone.value.trim(), defaultTaxBp: tax, baseUrl: f.baseUrl.value, sendReceipts: f.sendReceipts.checked }); toast('Settings saved'); settings(); }
+      try { await api('PUT', '/settings', { ...(await get('/settings')), timezone: f.timezone.value.trim(), defaultTaxBp: tax, baseUrl: f.baseUrl.value, sendReceipts: f.sendReceipts.checked, remindFromHour: Number(f.remindFromHour.value) }); toast('Settings saved'); settings(); }
       catch (err) { if (err.status !== 401) error.textContent = err.message; }
     } }, h('div', { class: 'body stack' },
-      h('div', { class: 'row' }, field('Time zone', f.timezone, 'decides when a day starts'), field('Default tax', f.defaultTax, '% on new invoice lines')),
+      h('div', { class: 'row' }, field('Time zone', f.timezone, 'decides when a day starts'), field('Send reminders from', f.remindFromHour, 'on that clock'), field('Default tax', f.defaultTax, '% on new invoice lines')),
       field('Public address', f.baseUrl, 'where customers reach this server; used in email links'),
       h('label', { class: 'check' }, f.sendReceipts, 'Email a receipt when an invoice is paid in full'), error,
       h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap' },
@@ -1174,7 +1175,7 @@ function adminAutomation(host, a, reload) {
       h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Automatic runs'), h('span', { class: 'pill ' + (auto.health.ok ? 'good' : 'bad') }, auto.health.ok ? 'Running' : 'Stalled')),
         h('div', { class: 'body' }, auto.health.ok ? null : h('p', { class: 'error-text', style: 'margin-bottom:12px' }, auto.health.problem),
           h('dl', { class: 'kv' }, h('dt', {}, 'Last run'), h('dd', {}, auto.lastRun ? `${stamp(auto.lastRun)} · ${ago(auto.lastRun, d.now).toLowerCase()}` : 'Not yet'),
-            h('dt', {}, 'Runs'), h('dd', {}, 'Every minute'),
+            h('dt', {}, 'Runs'), h('dd', {}, 'Every minute; reminders from the hour chosen in Settings'),
             h('dt', {}, 'Recurring schedules'), h('dd', {}, `${auto.activeSchedules} active`),
             h('dt', {}, 'Next recurring invoice'), h('dd', {}, auto.nextScheduledInvoice ? `${day(auto.nextScheduledInvoice)} · ${relative(auto.nextScheduledInvoice)}` : 'None scheduled'),
             h('dt', {}, 'Email'), h('dd', {}, a.security.emailSimulated ? 'Simulated: recorded, never sent' : 'Delivered by the configured mailer')),

@@ -278,6 +278,7 @@ public final class Ledger: @unchecked Sendable {
             throw RemitError.invalid("number prefix must be at most 12 characters with no spaces")
         }
         guard s.defaultTermsDays >= 0, s.defaultTermsDays <= 365 else { throw RemitError.invalid("payment terms must be 0 to 365 days") }
+        guard s.remindFromHour >= 0, s.remindFromHour <= 23 else { throw RemitError.invalid("reminders can start at any hour from 0 to 23") }
         guard s.defaultTaxBp >= 0, s.defaultTaxBp <= 10_000 else { throw RemitError.invalid("tax rate must be between 0% and 100%") }
         guard s.businessEmail.isEmpty || Ledger.isEmail(s.businessEmail) else { throw RemitError.invalid("business email is not an email address") }
         guard s.baseUrl.hasPrefix("http://") || s.baseUrl.hasPrefix("https://") else {
