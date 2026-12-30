@@ -176,6 +176,7 @@ function shell(section, content) {
       h('a', { href: '#/' + n[0], 'aria-current': n[0] === section ? 'page' : null }, icon(n[2]), n[1],
         n[0] === 'bank' && state.bankCount ? h('span', { class: 'count', title: 'Deposits to review' }, state.bankCount) : null))),
     h('div', { class: 'foot' }, h('span', {}, 'v' + state.meta.version),
+      state.meta.locked ? h('button', { class: 'linkish', title: 'Forget the access key in this browser', onclick: () => { state.key = ''; localStorage.removeItem('remit-key'); navId++; showGate(); } }, 'Lock') : null,
       h('button', { class: 'icon-btn', 'aria-label': 'Switch between light and dark', title: 'Light or dark', onclick: () => {
         const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
         document.documentElement.dataset.theme = next;
