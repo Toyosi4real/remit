@@ -197,7 +197,7 @@ extension Ledger {
 
     private func check(_ input: ReminderRuleInput, excluding id: Int64?) throws {
         guard input.offsetDays >= -60, input.offsetDays <= 365 else { throw RemitError.invalid("a reminder can be from 60 days before to 365 days after the due date") }
-        guard !input.subject.trimmingCharacters(in: .whitespaces).isEmpty, input.subject.count <= 200, !input.subject.contains("\n") else {
+        guard !input.subject.trimmingCharacters(in: .whitespaces).isEmpty, input.subject.count <= 200, !input.subject.contains(where: \.isNewline) else {
             throw RemitError.invalid("a one-line subject is required (200 characters at most)")
         }
         guard !input.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, input.body.count <= 5000 else {

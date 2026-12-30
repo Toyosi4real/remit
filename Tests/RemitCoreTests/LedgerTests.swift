@@ -14,6 +14,16 @@ import Testing
         #expect(c.name == "Acme Ltd" && c.email == "ap@acme.example" && c.currency == "EUR" && c.termsDays == 14)
     }
 
+    @Test func nothingThatReachesASubjectLineCanHoldALineBreak() throws {
+        let w = try World()
+        for breakIn in ["\n", "\r", "\r\n", "\u{2028}"] {
+            #expect(failure { _ = try w.ledger.createCustomer(.init(name: "Acme\(breakIn)Bcc: x@y.example")) }?.message == "customer name must be one line")
+            #expect(failure { _ = try w.ledger.createReminderRule(.init(offsetDays: 40, subject: "Pay\(breakIn)now", body: "b")) }?.kind == .invalid)
+        }
+        #expect(failure { _ = try w.ledger.createCustomer(.init(name: "Acme", email: "a\u{0}b@c.example")) }?.kind == .invalid)
+        #expect(try w.ledger.createCustomer(.init(name: "Acme\n")).name == "Acme")      // a trailing one is only trimmed
+    }
+
     @Test func currencyIsFixedOnceThereAreInvoices() throws {
         let w = try World()
         let c = try w.customer()

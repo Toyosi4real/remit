@@ -306,7 +306,7 @@ public final class Ledger: @unchecked Sendable {
     }
 
     static func isEmail(_ s: String) -> Bool {
-        guard s.count <= 254, !s.contains(where: { $0.isWhitespace || $0 == "," || $0 == ";" || $0 == "<" || $0 == ">" }) else { return false }
+        guard s.count <= 254, !s.contains(where: { $0.isWhitespace || $0.unicodeScalars.contains { $0.value < 32 || $0.value == 127 } || $0 == "," || $0 == ";" || $0 == "<" || $0 == ">" }) else { return false }
         let parts = s.split(separator: "@", omittingEmptySubsequences: false)
         guard parts.count == 2, !parts[0].isEmpty else { return false }
         let labels = parts[1].split(separator: ".", omittingEmptySubsequences: false)
@@ -332,6 +332,8 @@ public final class Ledger: @unchecked Sendable {
     private func clean(_ input: CustomerInput) throws -> CleanCustomer {
         let name = input.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 200 else { throw RemitError.invalid("customer name is required (200 characters at most)") }
+        // The name goes into email subjects, where a line break would end the header.
+        guard !name.contains(where: \.isNewline) else { throw RemitError.invalid("customer name must be one line") }
         let email = (input.email ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard email.isEmpty || Ledger.isEmail(email) else { throw RemitError.invalid("“\(email)” is not an email address") }
         let currency = (input.currency ?? settings.currency).uppercased()
