@@ -1199,7 +1199,7 @@ function adminSecurity(host, a) {
 }
 
 // ---------- router ----------
-let navId = 0;
+let navId = 0, navigated = false;
 async function route() {
   const mine = ++navId;
   const [path, queryString = ''] = (location.hash.slice(1) || '/').split('?');
@@ -1225,6 +1225,10 @@ async function route() {
     else if (a === 'admin' && !c) await admin(b, params);
     else throw new ApiError('That page does not exist', 404);
     document.title = (document.querySelector('.head h1')?.textContent || 'Remit') + ' · Remit';
+    // The page was rebuilt, so the link that was pressed is gone and focus fell back to the top of the document.
+    // Put it on the new page, where a keyboard continues from and a screen reader starts reading.
+    if (navigated && mine === navId && (document.activeElement === document.body || !document.activeElement)) document.getElementById('main')?.focus({ preventScroll: true });
+    navigated = false;
   } catch (e) {
     if (e.status === 401 || mine !== navId) return;
     if (!state.meta) { document.getElementById('app').replaceChildren(h('div', { class: 'gate' }, h('div', { class: 'card empty' }, h('b', {}, 'Cannot reach the server'), e.message, h('div', {}, h('button', { class: 'btn', onclick: route }, 'Try again'))))); return; }
@@ -1232,5 +1236,7 @@ async function route() {
   }
 }
 function start() { route(); }
-window.addEventListener('hashchange', route);
+window.addEventListener('hashchange', () => { navigated = true; route(); });
+// "#main" would be read as a page by the router, so the skip link moves focus itself.
+document.querySelector('.skip').addEventListener('click', e => { e.preventDefault(); document.getElementById('main')?.focus(); });
 start();
