@@ -97,6 +97,17 @@ import Testing
         #expect(failure { _ = try w.ledger.sendInvoice(free.id, deliver: false) }?.message.contains("nothing to pay") == true)
     }
 
+    @Test func aDraftLeftBehindByAnArchivedCustomerCannotBeIssued() throws {
+        let w = try World()
+        let c = try w.customer()
+        let d = try w.draft(c)
+        #expect(try w.ledger.removeCustomer(c.id) == "archived")
+        #expect(failure { _ = try w.ledger.sendInvoice(d.id) }?.message == "Acme Ltd is archived; restore them to issue this invoice")
+        #expect(try w.ledger.settings.nextNumber == 1)
+        _ = try w.ledger.restoreCustomer(c.id)
+        #expect(try w.ledger.sendInvoice(d.id).invoice.number == "INV-0001")
+    }
+
     @Test func numbersSkipOnesAlreadyTaken() throws {
         let w = try World()
         let c = try w.customer()

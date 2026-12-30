@@ -206,6 +206,7 @@ extension Ledger {
             }
             guard row.int("total") > 0 else { throw RemitError.invalid("an invoice with nothing to pay cannot be issued") }
             let customer = try customer(row.int("customer_id"))
+            guard !customer.archived else { throw RemitError.conflict("\(customer.name) is archived; restore them to issue this invoice") }
             if deliver, customer.email.isEmpty {
                 throw RemitError.invalid("\(customer.name) has no email address; add one, or issue without emailing")
             }
