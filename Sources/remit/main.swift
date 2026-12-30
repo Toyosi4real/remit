@@ -182,6 +182,9 @@ func run() -> Never {
 
     let ledger: Ledger
     do {
+        if let kept = try Ledger.backUpBeforeUpgrade(path: dataDir + "/remit.sqlite", in: dataDir + "/backups") {
+            print("remit: these books were made by an older version; a copy from before the upgrade is in \(dataDir)/backups/\(kept)")
+        }
         ledger = try Ledger(path: dataDir + "/remit.sqlite")
         if demo, try ledger.customers(includeArchived: true).isEmpty {
             try Demo.seed(ledger)

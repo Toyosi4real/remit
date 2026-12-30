@@ -235,6 +235,20 @@ extension Ledger {
         return kept
     }
 
+    /// Before a newer build changes the shape of the books, keeps a copy as the older build left them, so an upgrade
+    /// can be undone. Returns the copy's name, or nil when there is nothing to upgrade.
+    @discardableResult
+    public static func backUpBeforeUpgrade(path: String, in folder: String, clock: Clock = .system) throws -> String? {
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        let db = try Database(path: path)
+        let version = try db.scalar("PRAGMA user_version")
+        guard version >= 1, version < schemaVersion else { return nil }
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let name = try freeBackupName(in: folder, at: clock.now())
+        try db.exec("VACUUM INTO '\((folder + "/" + name).replacingOccurrences(of: "'", with: "''"))'")
+        return name
+    }
+
     /// Records in the audit log that a copy of the books was written.
     public func noteBackup(name: String, sizeBytes: Int64) throws {
         try write { try audit("backup.taken", label: name, "A complete copy of the books was written (\(Ledger.size(sizeBytes)))") }

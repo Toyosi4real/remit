@@ -127,6 +127,24 @@ import Testing
         #expect(Ledger.backups(in: dir + "/backups").isEmpty)
     }
 
+    @Test func anUpgradeLeavesACopyOfTheBooksAsTheyWere() throws {
+        let dir = try scratchFolder()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let path = dir + "/remit.sqlite", folder = dir + "/backups", clock = Clock.fixed(1_773_480_600)
+        #expect(try Ledger.backUpBeforeUpgrade(path: path, in: folder, clock: clock) == nil)      // no books yet
+        do {
+            let w = try World(path: path)
+            try w.customer("Acme Ltd")
+            #expect(try Ledger.backUpBeforeUpgrade(path: path, in: folder, clock: clock) == nil)  // already current
+            try rewind(w.ledger.db, to: 4)
+        }
+        let kept = try #require(try Ledger.backUpBeforeUpgrade(path: path, in: folder, clock: clock))
+        let current = try Ledger(path: path)
+        #expect(try current.db.scalar("PRAGMA user_version") == Ledger.schemaVersion)
+        let before = try Database(path: folder + "/" + kept)
+        #expect(try before.scalar("PRAGMA user_version") == 4 && (try before.scalar("SELECT COUNT(*) FROM customers")) == 1)
+    }
+
     @Test func onlyBackupNamesAreBackupNames() {
         #expect(Ledger.backupName(at: 0) == "remit-19700101-000000.sqlite")
         #expect(Ledger.backupTime("remit-20260314-093000.sqlite") == Int64(day("2026-03-14").n) * 86_400 + 9 * 3600 + 30 * 60)
