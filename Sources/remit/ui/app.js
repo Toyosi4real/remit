@@ -140,22 +140,25 @@ async function act(fn, done) {
 }
 
 // ---------- dialogs ----------
+let dialogs = 0;
 function dialog({ title, body, submit = 'Save', danger = false, wide = false, onSubmit, hint }) {
   const error = h('span', { class: 'error-text', role: 'alert' });
   const ok = h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), type: 'submit' }, submit);
-  const dlg = h('dialog', { class: wide ? 'wide' : '' },
+  const titleId = 'dialog-title-' + (++dialogs);
+  const dlg = h('dialog', { class: wide ? 'wide' : '', 'aria-labelledby': titleId },
     h('form', { method: 'dialog', novalidate: true, onsubmit: async e => {
       e.preventDefault();
+      if (!onSubmit) { dlg.close(); return; }
       error.textContent = '';
       ok.disabled = true;
       try { if (await onSubmit(dlg) !== false) dlg.close(); }
       catch (err) { error.textContent = err.message; }
       ok.disabled = false;
     } },
-      h('header', {}, h('div', {}, h('h2', {}, title), hint ? h('p', { class: 'muted small' }, hint) : null),
+      h('header', {}, h('div', {}, h('h2', { id: titleId }, title), hint ? h('p', { class: 'muted small' }, hint) : null),
         h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: () => dlg.close() }, icon('x'))),
       h('div', { class: 'dbody stack' }, body),
-      h('footer', {}, error, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), onSubmit ? ok : null)));
+      h('footer', {}, error, h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, onSubmit ? 'Cancel' : 'Close'), onSubmit ? ok : null)));
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
   dlg.showModal();
