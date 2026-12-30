@@ -586,8 +586,22 @@ import Testing
 
     @Test func aMistypedStartDateCannotFloodACustomer() throws {
         let w = try World("2026-03-10")
-        _ = try retainer(w, try w.customer(), next: "2016-03-10", interval: "weekly")
+        let c = try w.customer()
+        #expect(failure { _ = try retainer(w, c, next: "2016-03-10", interval: "weekly") }?.message.contains("check the year") == true)
+        let s = try retainer(w, c, next: "2025-12-10")                   // last quarter, billed late on purpose
+        #expect(try w.ledger.tick().invoicesGenerated == 4)
+        let typo = ScheduleInput(customerId: c.id, name: "Retainer", interval: "monthly", nextDay: day("2016-04-10"), lines: [w.line(1_000)])
+        #expect(failure { _ = try w.ledger.updateSchedule(s.id, typo) }?.kind == .invalid)
+    }
+
+    @Test func aLongGapIsCaughtUpInBatches() throws {
+        let w = try World("2026-03-10")
+        let s = try retainer(w, try w.customer(), next: "2026-03-10", interval: "weekly")
+        w.go("2027-03-08")                                               // 52 Tuesdays later the server is switched back on
         #expect(try w.ledger.tick().invoicesGenerated == 36)
+        #expect(try w.ledger.tick().invoicesGenerated == 16)
+        #expect(try w.ledger.tick().invoicesGenerated == 0)
+        #expect(try w.ledger.schedule(s.id).nextDay == day("2027-03-09"))
     }
 
     @Test func canLeaveDraftsForReview() throws {

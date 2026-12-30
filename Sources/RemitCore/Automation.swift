@@ -33,12 +33,17 @@ extension Ledger {
 
     /// A schedule is checked as strictly as the invoices it will create. Anything an invoice would refuse is
     /// refused here, while a person is looking, and not months later when the invoice comes due overnight.
-    private func check(_ input: ScheduleInput) throws -> (name: String, terms: Int64, lines: String, notes: String) {
+    /// `existing` is the date an edited schedule already has: leaving that alone is always allowed.
+    private func check(_ input: ScheduleInput, existing: Day? = nil) throws -> (name: String, terms: Int64, lines: String, notes: String) {
         let customer = try customer(input.customerId)
         guard !customer.archived else { throw RemitError.conflict("\(customer.name) is archived") }
         let name = input.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 120 else { throw RemitError.invalid("a schedule name is required (120 characters at most)") }
         guard Ledger.intervals.contains(input.interval) else { throw RemitError.invalid("interval must be weekly, monthly, quarterly or yearly") }
+        // A slip like 2016 for 2026 would otherwise bill ten years of invoices, a few dozen at a time.
+        guard input.nextDay == existing || input.nextDay >= today.adding(days: -366) else {
+            throw RemitError.invalid("the next invoice date is more than a year ago; check the year")
+        }
         if let end = input.endDay, end < input.nextDay { throw RemitError.invalid("the end date is before the next invoice date") }
         let terms = input.termsDays ?? customer.termsDays
         guard terms >= 0, terms <= 365 else { throw RemitError.invalid("payment terms must be 0 to 365 days") }
@@ -80,7 +85,7 @@ extension Ledger {
     public func updateSchedule(_ id: Int64, _ input: ScheduleInput) throws -> Schedule {
         try write {
             let existing = try schedule(id)
-            let c = try check(input)
+            let c = try check(input, existing: existing.nextDay)
             let discount = input.discount ?? .none
             // Moving the next date re-anchors the schedule; leaving it alone keeps the original day of the month.
             let anchor: SQLValue = input.nextDay == existing.nextDay ? .int(try db.scalar("SELECT anchor FROM schedules WHERE id = ?", [.int(id)])) : .of(input.nextDay.civil.day)
@@ -115,7 +120,7 @@ extension Ledger {
     }
 
     /// Creates every invoice that has fallen due on a schedule. After downtime it catches up one period at a
-    /// time, each dated for its own period, and stops at 36 periods so a mistyped start date cannot flood a customer.
+    /// time, each dated for its own period, and at most 36 in one run so a long gap cannot hold everything else up.
     ///
     /// A schedule that cannot bill is paused and written up in the audit log, and the run carries on: one bad
     /// schedule must never stop everyone else's invoices and reminders.
