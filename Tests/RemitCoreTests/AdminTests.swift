@@ -83,6 +83,38 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: folder + "/notes.txt") && FileManager.default.fileExists(atPath: dir + "/remit.sqlite"))
     }
 
+    @Test func theDailyBackupRunsOnceADayAndDeletesOnlyItsOwn() throws {
+        let dir = try scratchFolder()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let w = try World("2026-03-14", path: dir + "/remit.sqlite")
+        let folder = dir + "/backups"
+        var s = w.ledger.settings
+        #expect(s.dailyBackupsKept == 14)
+        s.dailyBackupsKept = 2
+        s.timezone = "Asia/Tokyo"                                   // noon UTC is nine in the evening there
+        try w.ledger.updateSettings(s)
+
+        let first = try #require(try w.ledger.takeDailyBackup(in: folder))
+        let byHand = try w.ledger.acting(as: "console") { try w.ledger.takeBackup(in: folder) }
+        w.box.now += 2 * 3600
+        #expect(try w.ledger.takeDailyBackup(in: folder) == nil)
+        w.box.now += 2 * 3600                                       // past midnight in Tokyo, still the 14th in UTC
+        let second = try #require(try w.ledger.takeDailyBackup(in: folder))
+        w.box.now += 86_400
+        let third = try #require(try w.ledger.takeDailyBackup(in: folder))
+        #expect(Ledger.backups(in: folder).map(\.name) == [third.name, second.name, byHand.name])
+        let last = try w.ledger.auditLog().entries[0]
+        #expect(last.action == "backup.deleted" && last.label == first.name && last.actor == "automation")
+
+        s.dailyBackupsKept = 0
+        try w.ledger.updateSettings(s)
+        w.box.now += 86_400
+        #expect(try w.ledger.takeDailyBackup(in: folder) == nil)
+        #expect(Ledger.backups(in: folder).count == 3)              // switching it off deletes nothing
+        s.dailyBackupsKept = 366
+        #expect(failure { try w.ledger.updateSettings(s) }?.kind == .invalid)
+    }
+
     @Test func aBackupThatCannotBeWrittenIsNotLogged() throws {
         let dir = try scratchFolder()
         defer { try? FileManager.default.removeItem(atPath: dir) }

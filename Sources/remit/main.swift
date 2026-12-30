@@ -261,9 +261,16 @@ func run() -> Never {
         fail("\(error)", code: 1)
     }
 
-    // Recurring invoices and reminders run once a minute for as long as the server is up.
+    // Recurring invoices and reminders run once a minute for as long as the server is up, and the day's backup with them.
     let ticker = Thread {
+        var nextBackupTry = Date.distantPast
         while true {
+            if Date() >= nextBackupTry {
+                do { try ledger.takeDailyBackup(in: dataDir + "/backups") } catch {
+                    nextBackupTry = Date().addingTimeInterval(3600)       // a full disk is not worth a complaint every minute
+                    FileHandle.standardError.write(Data("remit: the daily backup failed and will be tried again in an hour: \(error)\n".utf8))
+                }
+            }
             Thread.sleep(forTimeInterval: 60)
             do { try ledger.tick() } catch {
                 FileHandle.standardError.write(Data("remit: background run failed: \(error)\n".utf8))

@@ -1015,6 +1015,7 @@ async function settings() {
   const f = {
     timezone: h('input', { type: 'text', value: s.timezone, placeholder: 'Europe/London' }),
     defaultTax: h('input', { type: 'text', inputmode: 'decimal', value: String(s.defaultTaxBp / 100) }), baseUrl: h('input', { type: 'text', value: s.baseUrl }),
+    dailyBackupsKept: h('select', {}, [...new Set([0, 7, 14, 30, 90, s.dailyBackupsKept])].sort((a, b) => a - b).map(n => h('option', { value: n, selected: n === s.dailyBackupsKept }, n ? `Keep the last ${n}` : 'Off'))),
     sendReceipts: h('input', { type: 'checkbox', checked: s.sendReceipts }),
     remindFromHour: h('select', {}, Array.from({ length: 24 }, (_, n) => h('option', { value: n, selected: n === s.remindFromHour }, n ? `${String(n).padStart(2, '0')}:00` : 'Midnight'))),
   };
@@ -1026,11 +1027,11 @@ async function settings() {
       const tax = parseDecimal(f.defaultTax.value || '0', 2);
       if (tax == null) { error.textContent = 'Default tax must be a percentage, like 20'; return; }
       // Read again first, so the business profile saved from the Admin page is carried through, not overwritten.
-      try { await api('PUT', '/settings', { ...(await get('/settings')), timezone: f.timezone.value.trim(), defaultTaxBp: tax, baseUrl: f.baseUrl.value, sendReceipts: f.sendReceipts.checked, remindFromHour: Number(f.remindFromHour.value) }); toast('Settings saved'); settings(); }
+      try { await api('PUT', '/settings', { ...(await get('/settings')), timezone: f.timezone.value.trim(), defaultTaxBp: tax, baseUrl: f.baseUrl.value, sendReceipts: f.sendReceipts.checked, remindFromHour: Number(f.remindFromHour.value), dailyBackupsKept: Number(f.dailyBackupsKept.value) }); toast('Settings saved'); settings(); }
       catch (err) { if (err.status !== 401) error.textContent = err.message; }
     } }, h('div', { class: 'body stack' },
       h('div', { class: 'row' }, field('Time zone', f.timezone, 'decides when a day starts'), field('Send reminders from', f.remindFromHour, 'on that clock'), field('Default tax', f.defaultTax, '% on new invoice lines')),
-      field('Public address', f.baseUrl, 'where customers reach this server; used in email links'),
+      h('div', { class: 'row' }, field('Public address', f.baseUrl, 'used in email links'), field('Daily backups', f.dailyBackupsKept, 'in the data folder')),
       h('label', { class: 'check' }, f.sendReceipts, 'Email a receipt when an invoice is paid in full'), error,
       h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap' },
         h('span', { class: 'muted small' }, 'Your business name, address, tax number and invoice numbering are in ', h('a', { href: '#/admin', style: 'text-decoration:underline' }, 'Admin'), '.'),
@@ -1234,7 +1235,7 @@ function adminData(host, a, reload) {
       h('div', { class: 'table-wrap', style: 'margin-top:8px' }, h('table', { class: 'table' },
         h('tbody', {}, d.counts.map(c => h('tr', {}, h('td', {}, c.name), h('td', { class: 'num strong' }, c.rows.toLocaleString('en'))))))))),
   h('div', { class: 'card' }, h('div', { class: 'card-head wrap' }, h('div', {}, h('h2', {}, 'Backups'),
-      h('p', { class: 'note', style: 'margin-top:2px' }, a.backupFolder ? ['A complete copy of the books, safe to take while the server runs. Kept in ', h('span', { class: 'mono' }, a.backupFolder)] : 'This server was started without a data folder, so it has nowhere to keep backups.')), backup),
+      h('p', { class: 'note', style: 'margin-top:2px' }, a.backupFolder ? ['A complete copy of the books, safe to take while the server runs. One is taken every day, as set in Settings; those you take yourself are never deleted for you. Kept in ', h('span', { class: 'mono' }, a.backupFolder)] : 'This server was started without a data folder, so it has nowhere to keep backups.')), backup),
     a.backups.length ? h('div', { class: 'table-wrap', style: 'margin-top:10px' }, h('table', { class: 'table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'File'), h('th', {}, 'Taken'), h('th', { class: 'num' }, 'Size'), h('th'))),
       h('tbody', {}, a.backups.map(b => h('tr', {}, h('td', { class: 'mono', style: 'white-space:nowrap' }, b.name), h('td', { style: 'white-space:nowrap' }, stamp(b.createdAt), h('div', { class: 'muted small' }, ago(b.createdAt, d.now).toLowerCase())),
@@ -1242,7 +1243,7 @@ function adminData(host, a, reload) {
         h('td', { class: 'num' }, h('button', { class: 'icon-btn', 'aria-label': `Download ${b.name}`, title: 'Download', onclick: () => downloadFile('/admin/backups/' + b.name, b.name) }, icon('down')),
           h('button', { class: 'icon-btn', 'aria-label': `Delete ${b.name}`, title: 'Delete', onclick: () => confirmDialog('Delete this backup?', `${b.name} is removed from the backups folder for good. The books themselves are not touched.`, 'Delete backup',
             async () => { await api('DELETE', '/admin/backups/' + b.name); toast('Backup deleted'); reload(); }) }, icon('trash'))))))))
-      : h('div', { class: 'empty' }, h('b', {}, 'No backups yet'), a.backupFolder ? 'Take one before an upgrade, or on a schedule that suits you.' : '')));
+      : h('div', { class: 'empty' }, h('b', {}, 'No backups yet'), a.backupFolder ? 'One is taken every day unless that is switched off in Settings. Take one now before a big change.' : '')));
 }
 
 function adminAutomation(host, a, reload) {

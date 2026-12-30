@@ -249,6 +249,26 @@ extension Ledger {
         return name
     }
 
+    /// Takes the day's backup if it is still due, then deletes the oldest daily ones past the number to keep.
+    /// Returns nil when there was nothing to do.
+    ///
+    /// Only copies the audit log says were written here are ever deleted. One taken by hand, left by an upgrade or put
+    /// in the folder by someone else stays until a person removes it.
+    @discardableResult
+    public func takeDailyBackup(in folder: String) throws -> BackupFile? {
+        try locked { try acting(as: "automation") {
+            let keep = Int(settings.dailyBackupsKept)
+            guard keep > 0 else { return nil }
+            let mine = "action = 'backup.taken' AND actor = 'automation'"
+            if let last = try db.one("SELECT at FROM audit_log WHERE \(mine) ORDER BY id DESC LIMIT 1"),
+               Day.at(last.int("at"), zone: settings.timezone) >= today { return nil }
+            let taken = try takeBackup(in: folder)
+            let daily = Set(try db.query("SELECT label FROM audit_log WHERE \(mine)").map { $0.text("label") })
+            for old in Ledger.backups(in: folder).filter({ daily.contains($0.name) }).dropFirst(keep) { try deleteBackup(old.name, in: folder) }
+            return taken
+        } }
+    }
+
     /// Records in the audit log that a copy of the books was written.
     public func noteBackup(name: String, sizeBytes: Int64) throws {
         try write { try audit("backup.taken", label: name, "A complete copy of the books was written (\(Ledger.size(sizeBytes)))") }

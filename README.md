@@ -42,7 +42,7 @@ remit restore [--data ./remit-data] --from FILE
 remit version
 ```
 
-`remit backup --out books.sqlite` writes a consistent copy of the database to one file, and is safe to run while the server is up. The same copy can be taken from the running server, which keeps them in a `backups` folder inside the data folder, each named for the moment it was taken.
+`remit backup --out books.sqlite` writes a consistent copy of the database to one file, and is safe to run while the server is up. The same copy can be taken from the running server, which keeps them in a `backups` folder inside the data folder, each named for the moment it was taken. A running server also takes one a day and keeps the last 14; Settings changes how many, or switches it off. Copies you take yourself are never deleted for you. A folder on the same disk does not survive the disk, so copy it elsewhere too.
 
 `remit restore --from books.sqlite` puts a copy back. Stop the server first. The file is checked before anything is touched (it must be undamaged and hold Remit's books), and the books it replaces are kept in the `backups` folder. A newer Remit upgrades the books when it first opens them, and leaves a copy from before the upgrade in the same folder.
 

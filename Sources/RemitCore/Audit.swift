@@ -80,6 +80,7 @@ extension Ledger {
             change("default tax", percent(a.defaultTaxBp), percent(b.defaultTaxBp)), change("public address", a.baseUrl, b.baseUrl),
             change("payment instructions", a.paymentInstructions, b.paymentInstructions),
             change("reminders sent from", "\(a.remindFromHour):00", "\(b.remindFromHour):00"),
+            change("daily backups kept", String(a.dailyBackupsKept), String(b.dailyBackupsKept)),
             change("receipts", a.sendReceipts ? "emailed" : "not sent", b.sendReceipts ? "emailed" : "not sent"),
         ].compactMap { $0 }
     }
