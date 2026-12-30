@@ -594,6 +594,8 @@ async function invoiceEditor(id, params) {
   const po = h('input', { type: 'text', maxlength: '60', placeholder: 'Optional', value: existing ? existing.invoice.poNumber : '' });
   const linesHost = h('div');
   let editor, discount, timer, seq = 0;
+  const typed = () => JSON.stringify([customer.id, issue.value, due.value, po.value, notes.value, editor.typed(), discount.typed()]);
+  let asLoaded;
   function collect() { return { customerId: customer.id, issueDay: issue.value || undefined, dueDay: due.value || undefined, lines: editor.read(), discount: discount.read(), notes: notes.value, poNumber: po.value }; }
   function preview() {
     clearTimeout(timer);
@@ -640,6 +642,7 @@ async function invoiceEditor(id, params) {
     try { input = collect(); } catch (e) { error.textContent = e.message; return; }
     const saved = await act(() => id ? api('PUT', '/invoices/' + id, input) : api('POST', '/invoices', input));
     if (!saved) return;
+    unsaved = null;
     const newId = saved.invoice.id;
     if (thenSend) {
       const sent = await act(() => api('POST', `/invoices/${newId}/send`, { deliver: !!customer.email }), customer.email ? 'Invoice issued and emailed' : 'Invoice issued');
@@ -658,6 +661,8 @@ async function invoiceEditor(id, params) {
         h('button', { class: 'btn', onclick: () => save(false) }, 'Save draft'), h('button', { class: 'btn primary', onclick: () => save(true) }, icon('send'), 'Save and issue')))),
   ]);
   mount(existing ? existing.lines : null, existing ? existing.invoice.discount : null);
+  asLoaded = typed();
+  unsaved = () => typed() !== asLoaded;
 }
 
 // ---------- customers ----------
@@ -1326,7 +1331,20 @@ async function route() {
   }
 }
 function start() { route(); }
-window.addEventListener('hashchange', () => { navigated = true; route(); });
+/** Set by a page that holds typed work: whether leaving now would lose any. */
+let unsaved = null, here = location.hash;
+window.addEventListener('hashchange', () => {
+  const to = location.hash;
+  if (unsaved && unsaved()) {
+    history.replaceState(null, '', here || '#/');           // stay put until the question is answered
+    if (document.querySelector('dialog[open]')) return;
+    dialog({ title: 'Leave without saving?', submit: 'Discard changes', danger: true, body: h('p', {}, 'What you typed on this invoice has not been saved.'),
+      onSubmit: async () => { unsaved = null; location.hash = to; } });
+    return;
+  }
+  unsaved = null; here = to; navigated = true; route();
+});
+window.addEventListener('beforeunload', e => { if (unsaved && unsaved()) e.preventDefault(); });
 // "#main" would be read as a page by the router, so the skip link moves focus itself.
 document.querySelector('.skip').addEventListener('click', e => { e.preventDefault(); document.getElementById('main')?.focus(); });
 start();
