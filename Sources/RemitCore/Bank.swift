@@ -449,7 +449,11 @@ extension Ledger {
             guard line.state != "ignored" else { throw RemitError.conflict("this line is ignored; restore it first") }
             guard !allocations.isEmpty else { throw RemitError.invalid("choose at least one invoice") }
             guard Set(allocations.map(\.invoiceId)).count == allocations.count else { throw RemitError.invalid("an invoice is listed twice") }
-            let sum = allocations.reduce(Int64(0)) { $0 + max($1.amount, 0) }
+            // Each amount is bounded before they are added up, so no request can overflow the sum.
+            guard allocations.allSatisfy({ $0.amount > 0 && $0.amount <= line.remaining }), allocations.count <= 1000 else {
+                throw RemitError.invalid("each amount must be more than zero and no more than the \(Money.display(line.remaining, currency: line.currency)) left on this deposit")
+            }
+            let sum = allocations.reduce(Int64(0)) { $0 + $1.amount }
             guard sum <= line.remaining else {
                 throw RemitError.invalid("\(Money.display(sum, currency: line.currency)) is more than the \(Money.display(line.remaining, currency: line.currency)) left on this deposit")
             }

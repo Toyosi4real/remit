@@ -173,6 +173,19 @@ import Testing
         #expect(failure { _ = try w.ledger.importStatement(name: "a", csv: "date,description,amount\nbad,X,1\n") }?.message.contains("no row could be read") == true)
     }
 
+    @Test func absurdAllocationsAreRefusedNotAddedUp() throws {
+        let w = try World("2026-03-20")
+        let c = try w.customer()
+        let a = try w.issued(c, 5_000), b = try w.issued(c, 6_000)
+        try w.ledger.importStatement(name: "s.csv", csv: "date,description,amount\n2026-03-12,UNKNOWN,70.00\n", autoMatch: false)
+        let line = try w.ledger.bankLines()[0]
+        for amount in [Int64.max, 0, -5] {
+            let refusal = failure { try w.ledger.applyBankLine(line.id, [.init(invoiceId: a.id, amount: amount), .init(invoiceId: b.id, amount: amount)]) }
+            #expect(refusal?.kind == .invalid)
+        }
+        #expect(try w.ledger.bankLine(line.id).allocated == 0)
+    }
+
     @Test func allocationsAreAllOrNothing() throws {
         let w = try World("2026-03-20")
         let c = try w.customer()
