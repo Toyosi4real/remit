@@ -162,6 +162,8 @@ function dialog({ title, body, submit = 'Save', danger = false, wide = false, on
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
   dlg.showModal();
+  // The browser would start on the close button. Start on the first field instead, or on Cancel where the only choice is a risky one.
+  (dlg.querySelector('.dbody :is(input, select, textarea):not([type=checkbox])') || dlg.querySelector('footer button')).focus();
   return dlg;
 }
 const confirmDialog = (title, text, submit, onSubmit) => dialog({ title, body: h('p', {}, text), submit, danger: true, onSubmit });
@@ -963,7 +965,7 @@ function paymentsDialog() {
   const all = periods(state.meta.today);
   set(all[1][1]);
   dialog({ title: 'Export payments', submit: 'Download CSV', hint: 'Every payment received between two days, both included.',
-    body: [h('div', { class: 'chips' }, all.map(([label, range]) => h('button', { class: 'chip', type: 'button', onclick: () => set(range) }, label))),
+    body: [h('div', { class: 'chips' }, all.map(([label, range]) => h('button', { class: 'chip words', type: 'button', onclick: () => set(range) }, label))),
       h('div', { class: 'row' }, field('From', from, 'empty for the first'), field('To', to, 'empty for the latest'))],
     onSubmit: async () => {
       const q = new URLSearchParams(); if (from.value) q.set('from', from.value); if (to.value) q.set('to', to.value);
