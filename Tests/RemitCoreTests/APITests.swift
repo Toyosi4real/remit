@@ -102,6 +102,7 @@ import Testing
         #expect(html.contains("Tom &amp; &lt;b&gt;Jerry&lt;/b&gt;"))
         #expect(html.contains("1 &quot;Quote&quot; St<br>Town"))
         #expect(html.contains("<td class=\"num\">1.5</td>") && html.contains("7.5%") && html.contains("$16.13"))
+        #expect(html.contains("<span class=\"how\">1.5 × $10.00, plus 7.5% tax</span>"))        // shown on a phone, where the columns do not fit
         #expect(html.contains("Reference: <b>INV-0001</b>"))
         #expect(try w.reload(inv).state == "viewed")
     }

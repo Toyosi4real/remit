@@ -405,7 +405,7 @@ function sheet(d) {
     h('section', { class: 'parties' }, h('div', {}, h('h2', {}, 'Billed to'), h('div', { class: 'who' }, p.customerName), h('div', { class: 'addr' }, lines(p.customerAddress))),
       h('div', { class: 'dates' }, h('div', {}, h('span', {}, 'Issued'), h('b', {}, day(i.issueDay))), h('div', {}, h('span', {}, 'Due'), h('b', {}, day(i.dueDay))), i.poNumber ? h('div', {}, h('span', {}, 'PO number'), h('b', {}, i.poNumber)) : null)),
     h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Description'), h('th', { class: 'num' }, 'Qty'), h('th', { class: 'num' }, 'Unit price'), h('th', { class: 'num' }, 'Tax'), h('th', { class: 'num' }, 'Amount'))),
-      h('tbody', {}, d.lines.map(l => h('tr', {}, h('td', {}, l.description), h('td', { class: 'num' }, qty(l.qtyMilli)), h('td', { class: 'num' }, money(l.unitMinor, cur)), h('td', { class: 'num' }, l.taxBp ? pct(l.taxBp) : '–'), h('td', { class: 'num' }, money(l.amount, cur)))))),
+      h('tbody', {}, d.lines.map(l => h('tr', {}, h('td', {}, l.description, h('span', { class: 'how' }, `${qty(l.qtyMilli)} × ${money(l.unitMinor, cur)}` + (l.taxBp ? `, plus ${pct(l.taxBp)} tax` : ''))), h('td', { class: 'num' }, qty(l.qtyMilli)), h('td', { class: 'num' }, money(l.unitMinor, cur)), h('td', { class: 'num' }, l.taxBp ? pct(l.taxBp) : '–'), h('td', { class: 'num' }, money(l.amount, cur)))))),
     h('section', { class: 'sums' },
       h('div', {}, h('span', {}, 'Subtotal'), h('span', {}, money(i.subtotal, cur))),
       i.discountAmount ? h('div', {}, h('span', {}, i.discount.kind === 'percent' ? `Discount (${pct(i.discount.value)})` : 'Discount'), h('span', {}, '−' + money(i.discountAmount, cur))) : null,

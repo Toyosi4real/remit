@@ -410,7 +410,8 @@ public enum InvoicePage {
         }
         var rows = ""
         for line in d.lines {
-            rows += "<tr><td>\(e(line.description))</td><td class=\"num\">\(quantity(line.qtyMilli))</td><td class=\"num\">\(money(line.unitMinor))</td><td class=\"num\">\(line.taxBp > 0 ? percent(line.taxBp) : "–")</td><td class=\"num\">\(money(line.amount))</td></tr>"
+            let how = "\(quantity(line.qtyMilli)) × \(money(line.unitMinor))" + (line.taxBp > 0 ? ", plus \(percent(line.taxBp)) tax" : "")
+            rows += "<tr><td>\(e(line.description))<span class=\"how\">\(how)</span></td><td class=\"num\">\(quantity(line.qtyMilli))</td><td class=\"num\">\(money(line.unitMinor))</td><td class=\"num\">\(line.taxBp > 0 ? percent(line.taxBp) : "–")</td><td class=\"num\">\(money(line.amount))</td></tr>"
         }
         var sums = "<div><span>Subtotal</span><span>\(money(inv.subtotal))</span></div>"
         if inv.discountAmount > 0 {

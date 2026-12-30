@@ -21,6 +21,7 @@ body.public { margin: 0; background: #f1f0ec; color: #16191d; font: 14px/1.5 ui-
 .sheet th { text-align: left; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: #7b818a; font-weight: 600; padding: 10px 0; border-bottom: 1px solid #16191d; }
 .sheet td { padding: 12px 0; border-bottom: 1px solid #e4e2da; vertical-align: top; overflow-wrap: anywhere; }
 .sheet th.num, .sheet td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 16px; }
+.sheet td .how { display: none; color: #6b7179; font-size: 13px; }
 .sheet .sums { margin: 20px 0 0 auto; width: min(320px, 100%); display: grid; gap: 7px; font-variant-numeric: tabular-nums; }
 .sheet .sums div { display: flex; justify-content: space-between; gap: 16px; color: #4a5058; }
 .sheet .sums .total { color: #16191d; font-weight: 600; padding-top: 9px; border-top: 1px solid #e4e2da; }
@@ -33,7 +34,9 @@ body.public { margin: 0; background: #f1f0ec; color: #16191d; font: 14px/1.5 ui-
 @media (max-width: 640px) {
   .sheet { padding: 26px 20px; }
   .sheet header { flex-direction: column; } .sheet .meta { text-align: left; }
-  .sheet th:nth-child(2), .sheet td:nth-child(2), .sheet th:nth-child(4), .sheet td:nth-child(4) { display: none; }
+  /* Three columns do not fit a phone, so each line says how its amount came about in words under the description. */
+  .sheet th:nth-child(n+2):nth-child(-n+4), .sheet td:nth-child(n+2):nth-child(-n+4) { display: none; }
+  .sheet td .how { display: block; }
 }
 @media print {
   body.public { background: #fff; padding: 0; }
