@@ -46,6 +46,23 @@ func scratchFolder() throws -> String {
         #expect(try again.ledger.auditLog().total == 2 && again.ledger.db.scalar("PRAGMA user_version") == Ledger.schemaVersion)
     }
 
+    @Test func booksFromANewerBuildAreRefusedAndLeftAlone() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("remit-test-" + UUID().uuidString).path
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let path = dir + "/remit.sqlite"
+        do {
+            let newer = try Ledger(path: path)
+            try newer.createCustomer(.init(name: "Acme Ltd"))
+            try newer.db.exec("PRAGMA user_version = \(Ledger.schemaVersion + 1)")
+        }
+        let refusal = failure { _ = try Ledger(path: path) }
+        #expect(refusal?.kind == .conflict && refusal?.message.contains("newer remit") == true)
+        // Nothing was changed on the way to refusing.
+        let raw = try Database(path: path)
+        #expect(try raw.scalar("PRAGMA user_version") == Ledger.schemaVersion + 1 && (try raw.scalar("SELECT COUNT(*) FROM customers")) == 1)
+    }
+
     @Test func aNewDatabaseStartsAtTheNewestVersion() throws {
         let w = try World()
         #expect(try w.ledger.db.scalar("PRAGMA user_version") == Ledger.schemaVersion)

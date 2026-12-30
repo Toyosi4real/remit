@@ -87,6 +87,10 @@ public final class Ledger: @unchecked Sendable {
 
     private func migrate() throws {
         let version = try db.scalar("PRAGMA user_version")
+        // Books written by a newer build may hold things this one would misread or quietly drop.
+        guard version <= Ledger.schemaVersion else {
+            throw RemitError.conflict("these books were last opened by a newer remit (schema \(version); this build reads up to \(Ledger.schemaVersion)). Upgrade remit to open them.")
+        }
         if version < 1 { try createSchema() }
         if version < 2 {
             // A promise to pay: reminders for this invoice wait until this day.
