@@ -21,6 +21,9 @@ final class Server: @unchecked Sendable {
     private let slots = DispatchSemaphore(value: 64)
     static let maxHeader = 16 * 1024
     static let maxBody = 4 * 1024 * 1024
+    /// Seconds to finish sending the headers, and the whole request. The socket timeout alone restarts with every byte,
+    /// so a client sending one byte at a time could hold a place forever and 64 of them would shut everyone out.
+    static let headerSeconds = 15.0, requestSeconds = 60.0
 
     init(host: String, port: Int, handler: @escaping Handler) throws {
         self.handler = handler
@@ -74,12 +77,15 @@ final class Server: @unchecked Sendable {
         var timeout = timeval(tv_sec: 10, tv_usec: 0)
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        let started = DispatchTime.now().uptimeNanoseconds
+        let elapsed = { Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000_000 }
         var buffer = [UInt8]()
         var chunk = [UInt8](repeating: 0, count: 16 * 1024)
         var headerEnd: Int?
         while headerEnd == nil {
             let n = recv(client, &chunk, chunk.count, 0)
             if n <= 0 { return }
+            if elapsed() > Server.headerSeconds { return send(client, plain(408, "the request took too long to arrive")) }
             buffer.append(contentsOf: chunk[0..<n])
             headerEnd = Server.find([13, 10, 13, 10], in: buffer)
             if headerEnd == nil, buffer.count > Server.maxHeader { return send(client, plain(431, "request headers are too large")) }
@@ -106,6 +112,7 @@ final class Server: @unchecked Sendable {
         while body.count < length {
             let n = recv(client, &chunk, min(chunk.count, length - body.count), 0)
             if n <= 0 { return }
+            if elapsed() > Server.requestSeconds { return send(client, plain(408, "the request took too long to arrive")) }
             body.append(contentsOf: chunk[0..<n])
         }
         if body.count > length { body.removeLast(body.count - length) }
@@ -139,7 +146,7 @@ final class Server: @unchecked Sendable {
     }
 
     private static let reasons = [200: "OK", 201: "Created", 304: "Not Modified", 400: "Bad Request", 401: "Unauthorized",
-                                  403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 409: "Conflict", 411: "Length Required",
+                                  403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 408: "Request Timeout", 409: "Conflict", 411: "Length Required",
                                   413: "Content Too Large", 429: "Too Many Requests", 431: "Request Header Fields Too Large", 500: "Internal Server Error", 503: "Service Unavailable"]
 
     private func send(_ client: Int32, _ response: HTTPResponse) {
