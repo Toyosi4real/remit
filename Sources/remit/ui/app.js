@@ -806,6 +806,16 @@ async function recurring() {
 }
 
 // ---------- bank ----------
+/** The text of a statement in whatever encoding the bank or a spreadsheet saved it. Read as UTF-8 regardless, "Café" would arrive
+ *  as "Caf\uFFFD" and match nobody, and Excel's "Unicode text" would not read at all. */
+async function statementText(file) {
+  const raw = new Uint8Array(await file.arrayBuffer());
+  const as = (encoding, fatal) => new TextDecoder(encoding, { fatal }).decode(raw);
+  if (raw[0] === 0xFF && raw[1] === 0xFE || raw.length > 1 && raw[0] && raw[1] === 0) return as('utf-16le');
+  if (raw[0] === 0xFE && raw[1] === 0xFF || raw.length > 1 && !raw[0] && raw[1]) return as('utf-16be');
+  try { return as('utf-8', true); } catch { return as('windows-1252'); }
+}
+
 async function bank() {
   const [lines, payers] = await Promise.all([get('/bank'), get('/bank/payers')]);
   state.bankCount = lines.filter(l => l.state === 'unmatched' || l.state === 'partial').length;
@@ -815,7 +825,7 @@ async function bank() {
   const fileInput = h('input', { type: 'file', accept: '.csv,text/csv,text/plain', hidden: true, onchange: () => fileInput.files[0] && upload(fileInput.files[0]) });
   async function upload(file) {
     if (file.size > 3 * 1024 * 1024) { toast('That file is larger than 3 MB', true); return; }
-    const r = await act(() => file.text().then(csv => api('POST', '/bank/import', { name: file.name, csv, dateOrder: order.value })));
+    const r = await act(() => statementText(file).then(csv => api('POST', '/bank/import', { name: file.name, csv, dateOrder: order.value })));
     fileInput.value = '';
     if (!r) return;
     toast(`${plural(r.added, 'deposit')} added, ${r.autoMatched} matched automatically` + (r.duplicates ? `, ${r.duplicates} already imported` : ''));
