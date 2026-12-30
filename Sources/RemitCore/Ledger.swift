@@ -365,6 +365,11 @@ public final class Ledger: @unchecked Sendable {
                try db.scalar("SELECT COUNT(*) FROM invoices WHERE customer_id = ?", [.int(id)]) > 0 {
                 throw RemitError.conflict("\(existing.name) already has invoices in \(existing.currency); the currency cannot change")
             }
+            // A schedule's prices are whole minor units of this currency: 125000 is $1,250.00 but ¥125,000.
+            if existing.currency != c.currency,
+               try db.scalar("SELECT COUNT(*) FROM schedules WHERE customer_id = ?", [.int(id)]) > 0 {
+                throw RemitError.conflict("\(existing.name) has a recurring schedule priced in \(existing.currency); delete it before changing the currency")
+            }
             try db.run("UPDATE customers SET name=?, email=?, address=?, currency=?, terms_days=?, notes=? WHERE id=?",
                        [.text(c.name), .text(c.email), .text(c.address), .text(c.currency), .int(c.terms), .text(c.notes), .int(id)])
             let changes: [Change] = [

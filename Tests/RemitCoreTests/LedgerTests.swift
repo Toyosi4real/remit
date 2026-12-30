@@ -641,6 +641,16 @@ import Testing
         #expect(try w.ledger.updateSchedule(s.id, input(true)).nextDay == day("2026-03-20"))
     }
 
+    @Test func aCustomersCurrencyCannotChangeUnderASchedule() throws {
+        let w = try World()
+        let c = try w.customer()
+        let s = try retainer(w, c, next: "2026-04-01")
+        #expect(failure { _ = try w.ledger.updateCustomer(c.id, .init(name: c.name, currency: "JPY")) }?.message.contains("recurring schedule") == true)
+        #expect(try w.ledger.updateCustomer(c.id, .init(name: "Renamed", currency: "USD")).name == "Renamed")
+        try w.ledger.deleteSchedule(s.id)
+        #expect(try w.ledger.updateCustomer(c.id, .init(name: c.name, currency: "JPY")).currency == "JPY")
+    }
+
     @Test func canLeaveDraftsForReview() throws {
         let w = try World("2026-03-10")
         _ = try retainer(w, try w.customer(), next: "2026-03-10", auto: false)
