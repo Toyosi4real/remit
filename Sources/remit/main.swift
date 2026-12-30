@@ -197,8 +197,8 @@ func run() -> Never {
             print("remit: demo data created")
         }
         var s = ledger.settings
-        if s.baseUrl == Settings().baseUrl, port != 7900 || host != "127.0.0.1" {
-            s.baseUrl = "http://\(host):\(port)"
+        if let address = s.addressToFollow(host: host, port: port) {
+            s.baseUrl = address
             try ledger.updateSettings(s)
         }
         let first = try ledger.tick()

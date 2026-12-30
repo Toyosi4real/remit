@@ -38,6 +38,20 @@ import Testing
         #expect(w.ledger.settings.baseUrl == "http://10.0.0.4:8080")
     }
 
+    @Test func aLocalAddressFollowsTheServerAndAChosenOneStays() {
+        func follow(_ saved: String, _ host: String, _ port: Int) -> String? {
+            var s = Settings()
+            s.baseUrl = saved
+            return s.addressToFollow(host: host, port: port)
+        }
+        #expect(follow("http://127.0.0.1:7900", "127.0.0.1", 7900) == nil)
+        #expect(follow("http://127.0.0.1:7900", "127.0.0.1", 8000) == "http://127.0.0.1:8000")
+        #expect(follow("http://127.0.0.1:8000", "127.0.0.1", 7900) == "http://127.0.0.1:7900")       // and back again
+        #expect(follow("http://0.0.0.0:7900", "0.0.0.0", 7900) == "http://127.0.0.1:7900")
+        #expect(follow("http://127.0.0.1:7900", "10.0.0.4", 80) == "http://10.0.0.4:80")
+        #expect(follow("https://billing.example.com", "127.0.0.1", 8000) == nil)
+    }
+
     @Test func currencyIsFixedOnceThereAreInvoices() throws {
         let w = try World()
         let c = try w.customer()

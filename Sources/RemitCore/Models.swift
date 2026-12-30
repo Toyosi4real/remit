@@ -37,6 +37,19 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 }
 
+extension Settings {
+    /// The public address to use when the server starts on `host` and `port`, or nil to keep the one saved.
+    ///
+    /// An address on this machine was filled in by a server, not chosen by a person, so it follows the server: books
+    /// first opened on port 8000 must not keep sending links to 8000 from a server that now runs on 7900.
+    public func addressToFollow(host: String, port: Int) -> String? {
+        guard let saved = URLComponents(string: baseUrl), HostGuard.isLoopback(saved.host ?? "") || saved.host == "0.0.0.0", saved.path.isEmpty else { return nil }
+        // 0.0.0.0 means "every address of this machine", which is not somewhere a browser can go.
+        let current = "http://\(host == "0.0.0.0" ? "127.0.0.1" : host):\(port)"
+        return current == baseUrl ? nil : current
+    }
+}
+
 /// Who the invoices are from: the part of the settings a customer sees, and how invoices are numbered.
 public struct BusinessProfile: Codable, Equatable, Sendable {
     public var businessName: String
