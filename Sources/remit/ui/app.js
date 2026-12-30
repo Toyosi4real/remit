@@ -410,6 +410,7 @@ async function invoiceDetail(id) {
   const i = d.invoice, cur = i.currency;
   const reload = () => invoiceDetail(id);
   const post = (path, body, done) => act(() => api('POST', `/invoices/${id}/${path}`, body), done).then(r => { if (r) reload(); });
+  const duplicate = async () => { const r = await act(() => api('POST', `/invoices/${id}/duplicate`), 'Draft copy created'); if (r) location.hash = '#/invoices/' + r.invoice.id; };
   const buttons = [];
   // A draft can sit for weeks. Issued as written it would be overdue the moment it arrives, so ask first.
   const issue = deliver => {
@@ -435,11 +436,11 @@ async function invoiceDetail(id) {
         onSubmit: async () => { const r = await api('POST', `/invoices/${id}/email`); toast(r.events.find(e => e.kind.startsWith('email')).detail); reload(); } }) }, icon('send'), wasEmailed ? 'Email again' : 'Email invoice'),
       h('div', { class: 'split' },
         h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(d.link); toast('Customer link copied'); } catch { dialog({ title: 'Customer link', body: h('input', { type: 'text', readonly: true, value: d.link, onfocus: e => e.target.select() }) }); } } }, icon('link'), 'Copy link'),
-        h('button', { class: 'btn', onclick: () => post('duplicate', undefined).then(() => {}) }, 'Duplicate')),
+        h('button', { class: 'btn', onclick: duplicate }, 'Duplicate')),
       h('button', { class: 'btn ghost danger', disabled: i.paid > 0, title: i.paid > 0 ? 'Remove the payments first' : '', onclick: () => confirmDialog(`Void ${i.number}?`, 'A void invoice stays on record with its number but is no longer owed. This cannot be undone.', 'Void invoice', async () => { await api('POST', `/invoices/${id}/void`); toast('Invoice voided'); reload(); }) }, 'Void invoice'));
   }
   if (i.status === 'paid' || i.status === 'void') {
-    buttons.push(h('button', { class: 'btn', onclick: async () => { const r = await act(() => api('POST', `/invoices/${id}/duplicate`), 'Draft copy created'); if (r) location.hash = '#/invoices/' + r.invoice.id; } }, 'Duplicate as a new draft'));
+    buttons.push(h('button', { class: 'btn', onclick: duplicate }, 'Duplicate as a new draft'));
   }
   const pauseDialog = () => {
     const soon = new Date(state.meta.today + 'T00:00:00Z'); soon.setUTCDate(soon.getUTCDate() + 7);
