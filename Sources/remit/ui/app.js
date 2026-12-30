@@ -1024,7 +1024,7 @@ async function reports() {
 async function settings() {
   const s = await get('/settings');
   const f = {
-    timezone: h('input', { type: 'text', value: s.timezone, placeholder: 'Europe/London' }),
+    timezone: h('input', { type: 'text', value: s.timezone, placeholder: 'Europe/London', list: 'zones', spellcheck: 'false' }),
     defaultTax: h('input', { type: 'text', inputmode: 'decimal', value: String(s.defaultTaxBp / 100) }), baseUrl: h('input', { type: 'text', value: s.baseUrl }),
     dailyBackupsKept: h('select', {}, [...new Set([0, 7, 14, 30, 90, s.dailyBackupsKept])].sort((a, b) => a - b).map(n => h('option', { value: n, selected: n === s.dailyBackupsKept }, n ? `Keep the last ${n}` : 'Off'))),
     sendReceipts: h('input', { type: 'checkbox', checked: s.sendReceipts }),
@@ -1040,7 +1040,8 @@ async function settings() {
       // Read again first, so the business profile saved from the Admin page is carried through, not overwritten.
       try { await api('PUT', '/settings', { ...(await get('/settings')), timezone: f.timezone.value.trim(), defaultTaxBp: tax, baseUrl: f.baseUrl.value, sendReceipts: f.sendReceipts.checked, remindFromHour: Number(f.remindFromHour.value), dailyBackupsKept: Number(f.dailyBackupsKept.value) }); toast('Settings saved'); settings(); }
       catch (err) { if (err.status !== 401) error.textContent = err.message; }
-    } }, h('div', { class: 'body stack' },
+    } }, h('datalist', { id: 'zones' }, ['UTC', ...(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : [])].map(z => h('option', { value: z }))),
+      h('div', { class: 'body stack' },
       h('div', { class: 'row' }, field('Time zone', f.timezone, 'decides when a day starts'), field('Send reminders from', f.remindFromHour, 'on that clock'), field('Default tax', f.defaultTax, '% on new invoice lines')),
       h('div', { class: 'row' }, field('Public address', f.baseUrl, 'used in email links'), field('Daily backups', f.dailyBackupsKept, 'in the data folder')),
       h('label', { class: 'check' }, f.sendReceipts, 'Email a receipt when an invoice is paid in full'), error,
