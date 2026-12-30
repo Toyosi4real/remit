@@ -539,6 +539,25 @@ import Testing
         #expect(try w.ledger.invoice(inv.id).nextReminder == nil)
     }
 
+    @Test func aReminderThatHadNoAddressGoesOutOnceThereIsOne() throws {
+        let w = try World("2026-03-01")
+        let acme = try w.customer(email: "")
+        let inv = try w.issued(acme, 10_000, due: "2026-03-10")
+        for d in ["2026-03-07", "2026-03-11", "2026-03-17"] { w.go(d); #expect(try w.ledger.tick().remindersFailed == 1) }
+        w.go("2026-03-19")
+        #expect(try w.ledger.tick() == TickResult())
+        try w.ledger.updateCustomer(acme.id, .init(name: acme.name, email: "", address: "1 New Street"))
+        #expect(try w.ledger.tick() == TickResult())
+        try w.ledger.updateCustomer(acme.id, .init(name: acme.name, email: "pay@acme.example"))
+        let caughtUp = try w.ledger.tick()
+        #expect(caughtUp.remindersSent == 1 && caughtUp.remindersSkipped == 1)      // the "due soon" note is moot by now
+        #expect(w.mailer.delivered.last?.subject == "Reminder: invoice INV-0001 is 9 days overdue")
+        // One that did arrive is not sent again because the address changes afterwards.
+        try w.ledger.updateCustomer(acme.id, .init(name: acme.name, email: "accounts@acme.example"))
+        #expect(try w.ledger.tick() == TickResult())
+        #expect(try w.reload(inv).status == "open")
+    }
+
     @Test func remindersWaitForTheHourWhereTheBusinessIs() throws {
         let w = try World("2026-07-01")
         var s = w.ledger.settings

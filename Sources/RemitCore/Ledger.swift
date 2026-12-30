@@ -393,6 +393,10 @@ public final class Ledger: @unchecked Sendable {
             }
             try db.run("UPDATE customers SET name=?, email=?, address=?, currency=?, terms_days=?, notes=? WHERE id=?",
                        [.text(c.name), .text(c.email), .text(c.address), .text(c.currency), .int(c.terms), .text(c.notes), .int(id)])
+            // What could not reach the old address is due again at the new one: the latest message, not each that failed.
+            if existing.email != c.email, !c.email.isEmpty {
+                try db.run("DELETE FROM reminders_sent WHERE outcome = 'failed' AND invoice_id IN (SELECT id FROM invoices WHERE customer_id = ? AND status = 'open')", [.int(id)])
+            }
             let changes: [Change] = [
                 Ledger.change("name", existing.name, c.name), Ledger.change("email", existing.email, c.email),
                 Ledger.change("address", existing.address, c.address), Ledger.change("currency", existing.currency, c.currency),
