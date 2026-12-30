@@ -547,6 +547,12 @@ async function loadCustomers() { return (await get('/customers')).map(c => c.cus
 async function invoiceEditor(id, params) {
   const [customers, settings, existing] = await Promise.all([loadCustomers(), get('/settings'), id ? get('/invoices/' + id) : null]);
   if (existing && existing.invoice.status !== 'draft') { location.hash = '#/invoices/' + id; return; }
+  // The list holds active customers only. Falling back to the first of them would quietly bill someone else.
+  if (existing && existing.customer.archived) {
+    shell('invoices', [head('Edit draft', null, null, ['#/invoices/' + id, 'Back to the draft']), h('div', { class: 'card empty' }, h('b', {}, `${existing.customer.name} is archived`),
+      'Restore the customer to edit or issue this draft.', h('div', {}, h('a', { class: 'btn primary', href: '#/customers/' + existing.customer.id }, 'Open the customer')))]);
+    return;
+  }
   if (!customers.length) {
     shell('invoices', [head('New invoice', null, null, ['#/invoices', 'Invoices']), h('div', { class: 'card empty' }, h('b', {}, 'Add a customer first'), 'An invoice needs someone to bill.', h('div', {}, h('button', { class: 'btn primary', onclick: () => customerDialog(null, () => route()) }, 'New customer')))]);
     return;
@@ -699,6 +705,7 @@ async function recurring() {
   const [list, customers, settings] = await Promise.all([get('/schedules'), loadCustomers(), get('/settings')]);
   const reload = () => recurring();
   function edit(s) {
+    if (s && !customers.some(c => c.id === s.customerId)) { toast(`${s.customerName} is archived. Restore the customer to edit this schedule.`, true); return; }
     if (!customers.length) { toast('Add a customer first', true); return; }
     let customer = customers.find(c => c.id === (s ? s.customerId : customers[0].id)) || customers[0];
     const name = h('input', { type: 'text', value: s ? s.name : 'Monthly retainer', maxlength: '120' });
