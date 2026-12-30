@@ -264,6 +264,20 @@ extension Ledger {
         }
     }
 
+    /// Gives an issued invoice a new private link. The old one stops working at once, for when it reached the wrong person.
+    @discardableResult
+    public func replaceLink(_ id: Int64) throws -> InvoiceDetail {
+        try write {
+            let row = try invoiceRow(id)
+            guard row.text("status") != "draft" else { throw RemitError.conflict("a draft has no customer link yet") }
+            try db.run("UPDATE invoices SET token = ? WHERE id = ?", [.text(Ledger.token()), .int(id)])
+            try log(id, "link_replaced", "Customer link replaced; the old one no longer opens")
+            // The tokens themselves are secrets, so the log says that they changed and not what they are.
+            try audit("invoice.link_replaced", id: id, label: label(row), "The customer link was replaced; the old one no longer opens")
+            return try detail(try invoiceRow(id))
+        }
+    }
+
     static let invoiceEmail = "Hi {{customer.name}},\n\nHere is invoice {{invoice.number}} for {{invoice.total}}, due on {{due_date}}.\n\nView it here: {{link}}\n\nThank you,\n{{business.name}}"
     static let receiptEmail = "Hi {{customer.name}},\n\nWe have received your payment for invoice {{invoice.number}}. It is now paid in full.\n\nThank you,\n{{business.name}}"
 

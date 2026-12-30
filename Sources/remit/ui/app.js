@@ -440,7 +440,10 @@ async function invoiceDetail(id) {
                 h('button', { class: 'linkish', onclick: () => post('pause', { until: null }, 'Reminders resumed') }, 'Resume'))
             : d.nextReminder ? h('div', { class: 'muted small', style: 'margin-top:8px' }, `Next reminder ${relative(d.nextReminder.day)} (${day(d.nextReminder.day, false)}) · `,
                 h('button', { class: 'linkish', onclick: pauseDialog }, 'Pause')) : null,
-          h('div', { class: 'btns' }, buttons)),
+          h('div', { class: 'btns' }, buttons),
+          i.status === 'draft' ? null : h('div', { class: 'muted small', style: 'margin-top:12px' }, 'Customer link sent to the wrong person? ',
+            h('button', { class: 'linkish', onclick: () => confirmDialog('Replace the customer link?', `The link already sent for ${i.number} stops working at once. Send the customer the new one, by email or by copying it.`, 'Replace link',
+              async () => { await api('POST', `/invoices/${id}/link`); toast('Link replaced'); reload(); }) }, 'Replace it'))),
         d.payments.length ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Payments')),
           h('div', { class: 'list', style: 'margin-top:12px' }, d.payments.map(p => h('div', {}, h('span', { class: 'grow' }, h('b', {}, money(p.amount, cur)), h('span', {}, `${day(p.day)} · ${p.method}${p.bankLineId ? ' · from the bank' : ''}`)),
             h('button', { class: 'icon-btn', 'aria-label': 'Remove this payment', title: 'Remove this payment', onclick: () => confirmDialog('Remove this payment?', `${money(p.amount, cur)} will be owed again on ${i.number}.` + (p.bankLineId ? ' The bank deposit goes back to the review list.' : ''), 'Remove payment', async () => { await api('DELETE', '/payments/' + p.id); toast('Payment removed'); reload(); }) }, icon('trash')))))) : null,
@@ -948,7 +951,7 @@ const AREAS = { invoice: 'Invoices', payment: 'Payments', reminder: 'Reminders',
 const ACTORS = { console: 'Console', automation: 'Automation', customer: 'Customer', system: 'System', demo: 'Sample data', 'command line': 'Command line' };
 const ACTIONS = {
   'invoice.created': ['Draft created', ''], 'invoice.edited': ['Draft edited', ''], 'invoice.deleted': ['Draft deleted', 'bad'], 'invoice.sent': ['Invoice issued', 'info'],
-  'invoice.viewed': ['Invoice viewed', 'info'], 'invoice.emailed': ['Invoice emailed', 'info'], 'invoice.voided': ['Invoice voided', 'bad'], 'invoice.paid': ['Paid in full', 'good'], 'invoice.reopened': ['Invoice reopened', 'warn'],
+  'invoice.viewed': ['Invoice viewed', 'info'], 'invoice.emailed': ['Invoice emailed', 'info'], 'invoice.link_replaced': ['Link replaced', 'warn'], 'invoice.voided': ['Invoice voided', 'bad'], 'invoice.paid': ['Paid in full', 'good'], 'invoice.reopened': ['Invoice reopened', 'warn'],
   'payment.recorded': ['Payment recorded', 'good'], 'payment.removed': ['Payment removed', 'bad'],
   'reminder.sent': ['Reminder sent', 'warn'], 'reminder.failed': ['Reminder failed', 'bad'], 'reminder.paused': ['Reminders paused', 'warn'], 'reminder.resumed': ['Reminders resumed', 'good'],
   'reminder.paused_all': ['All reminders paused', 'warn'], 'reminder.resumed_all': ['All reminders resumed', 'good'],

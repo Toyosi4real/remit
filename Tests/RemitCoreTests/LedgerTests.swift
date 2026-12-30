@@ -312,6 +312,19 @@ import Testing
         #expect(failure { try w.ledger.emailInvoice(try w.issued(silent).id) }?.kind == .invalid)
     }
 
+    @Test func replacingALinkClosesTheOldOne() throws {
+        let w = try World()
+        let c = try w.customer()
+        let inv = try w.issued(c)
+        let d = try w.ledger.replaceLink(inv.id)
+        #expect(d.invoice.token != inv.token && d.invoice.token.count == inv.token.count && d.link.hasSuffix("/i/" + d.invoice.token))
+        #expect(failure { _ = try w.ledger.publicInvoice(token: inv.token) }?.kind == .notFound)
+        #expect(try w.ledger.publicInvoice(token: d.invoice.token).invoice.id == inv.id)
+        let line = try #require(try w.ledger.auditLog(AuditFilter(action: "invoice.link_replaced")).entries.first)
+        #expect(![line.summary, line.before, line.after].contains { $0.contains(inv.token) || $0.contains(d.invoice.token) })
+        #expect(failure { try w.ledger.replaceLink(try w.draft(c).id) }?.kind == .conflict)
+    }
+
     @Test func aMailFailureNeverLosesTheInvoice() throws {
         let w = try World()
         let c = try w.customer()

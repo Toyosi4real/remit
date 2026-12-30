@@ -252,6 +252,7 @@ public final class API: Sendable {
             switch r[2] {
             case "send": return json(try ledger.sendInvoice(iid, deliver: (req.body.isEmpty ? nil : try decode(SendInput.self, req).deliver) ?? true))
             case "email": return json(try ledger.emailInvoice(iid))
+            case "link": return json(try ledger.replaceLink(iid))
             case "void": return json(try ledger.voidInvoice(iid))
             case "pause": return json(try ledger.pauseReminders(iid, until: try decode(PauseInput.self, req).until))
             case "duplicate": return json(try ledger.duplicateInvoice(iid), status: 201)

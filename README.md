@@ -99,7 +99,7 @@ The console is a client of the same JSON API you can call yourself.
 | `GET /api/overview` | Figures for the overview page |
 | `GET POST /api/customers`, `GET PUT DELETE /api/customers/:id` | Customers |
 | `GET POST /api/invoices`, `GET PUT DELETE /api/invoices/:id` | Invoices |
-| `POST /api/invoices/:id/send` `email` `void` `duplicate` `payments` `pause` | Issue, email again, void, copy, record a payment, hold reminders |
+| `POST /api/invoices/:id/send` `email` `link` `void` `duplicate` `payments` `pause` | Issue, email again, replace the customer link, void, copy, record a payment, hold reminders |
 | `POST /api/preview` | Totals for lines that are not saved yet |
 | `GET POST /api/schedules`, `PUT DELETE /api/schedules/:id` | Recurring schedules |
 | `GET POST /api/reminders`, `PUT DELETE /api/reminders/:id`, `POST /api/reminders/preview` | Reminder rules, the outbox, and a message as a customer would read it |
