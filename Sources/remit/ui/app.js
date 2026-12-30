@@ -517,7 +517,7 @@ function lineEditor(initial, cur, defaultTaxBp, onChange) {
       tax: h('input', { type: 'text', class: 'num', inputmode: 'decimal', value: typed ? typed.tax : String((line ? line.taxBp : defaultTaxBp) / 100), 'aria-label': 'Tax percent' }),
       amount: h('td', { class: 'num amt' }, '–'),
     };
-    row.tr = h('tr', {}, h('td', {}, row.description), h('td', { style: 'width:90px' }, row.qty), h('td', { style: 'width:130px' }, row.unit), h('td', { style: 'width:84px' }, row.tax), row.amount,
+    row.tr = h('tr', {}, h('td', {}, row.description), h('td', { style: 'width:90px', 'data-label': 'Qty' }, row.qty), h('td', { style: 'width:130px', 'data-label': `Price (${cur})` }, row.unit), h('td', { style: 'width:84px', 'data-label': 'Tax %' }, row.tax), row.amount,
       h('td', { style: 'width:36px' }, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Remove line', onclick: () => { rows.splice(rows.indexOf(row), 1); row.tr.remove(); if (!rows.length) addRow(); onChange(); } }, icon('x'))));
     for (const k of ['description', 'qty', 'unit', 'tax']) row[k].addEventListener('input', onChange);
     rows.push(row); tbody.append(row.tr);
