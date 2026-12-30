@@ -473,6 +473,26 @@ import Testing
         #expect(try w.ledger.invoice(fresh.id).events.contains { $0.detail.contains("gentle") })
     }
 
+    @Test func theNextReminderShownIsTheOneThatIsSent() throws {
+        let w = try World("2026-03-01")
+        let inv = try w.issued(try w.customer(), due: "2026-03-10")
+        /// What the invoice page promises, checked against what then goes out on that day.
+        func promised(_ on: String, _ subject: String) throws {
+            let next = try #require(try w.ledger.invoice(inv.id).nextReminder)
+            #expect(next.day == day(on) && next.subject == subject)
+            w.go(on)
+            #expect(try w.ledger.tick().remindersSent == 1)
+            #expect(w.mailer.delivered.last?.subject == subject)
+        }
+        try promised("2026-03-07", "Invoice INV-0001 is due on 10 March 2026")
+        w.go("2026-03-09")
+        // Held past the first two late notices: when the hold ends, the later of them goes out that day.
+        try w.ledger.pauseReminders(inv.id, until: day("2026-03-20"))
+        try promised("2026-03-20", "Reminder: invoice INV-0001 is 10 days overdue")
+        try promised("2026-03-31", "Final reminder: invoice INV-0001")
+        #expect(try w.ledger.invoice(inv.id).nextReminder == nil)
+    }
+
     @Test func anInactiveRuleIsNotSent() throws {
         let w = try World("2026-03-10")
         try w.issued(try w.customer(), 10_000, due: "2026-03-24")
@@ -550,7 +570,8 @@ import Testing
         #expect(try w.ledger.tick().remindersSent == 1)                       // 1 day after
         let held = try w.ledger.pauseReminders(inv.id, until: day("2026-04-05"))
         #expect(held.invoice.remindersPausedUntil == day("2026-04-05") && held.invoice.state == "overdue")
-        #expect(held.nextReminder == nil)                                     // every remaining rule falls inside the hold
+        // Both remaining rules fall inside the hold, so the later one is what goes out when it ends.
+        #expect(held.nextReminder == UpcomingReminder(day: day("2026-04-05"), subject: "Final reminder: invoice INV-0001"))
         w.go("2026-03-17")
         #expect(try w.ledger.tick() == TickResult())                          // 7 days after: held
         w.go("2026-04-04")

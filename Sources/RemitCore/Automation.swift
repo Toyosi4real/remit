@@ -297,17 +297,19 @@ extension Ledger {
 
     func upcomingReminder(for inv: Invoice) throws -> UpcomingReminder? {
         guard inv.status == "open", let sentAt = inv.sentAt, remindersPausedAt == nil else { return nil }
-        let today = self.today
         let sentDay = Day.at(sentAt, zone: settings.timezone)
         let done = Set(try db.query("SELECT rule_id FROM reminders_sent WHERE invoice_id = ? AND outcome != 'retry'", [.int(inv.id)]).map { $0.int("rule_id") })
-        for rule in try reminderRules() where rule.active && !done.contains(rule.id) {
-            let day = inv.dueDay.adding(days: Int(rule.offsetDays))
-            if day <= sentDay { continue }
-            if day < today { continue }
-            if let hold = inv.remindersPausedUntil, day < hold { continue }
-            return UpcomingReminder(day: day, subject: Template.render(rule.subject, fields(inv, try customer(inv.customerId))))
-        }
-        return nil
+        let waiting = try reminderRules().filter { $0.active && !done.contains($0.id) }
+        // The first day anything can go out. Whatever has come due by then, a pause included, goes as one message:
+        // the latest. Otherwise it is the next rule whose day arrives.
+        let start = max(today, inv.remindersPausedUntil ?? today)
+        let backlog = waiting.last { eligible($0, due: inv.dueDay, sentDay: sentDay, today: start) }
+        let next = waiting.first { inv.dueDay.adding(days: Int($0.offsetDays)) > max(start, sentDay) }
+        guard let rule = backlog ?? next else { return nil }
+        let day = backlog == nil ? inv.dueDay.adding(days: Int(rule.offsetDays)) : start
+        var then = inv
+        then.daysOverdue = Int64(max(0, day.n - inv.dueDay.n))          // as the message will say on that day, not today
+        return UpcomingReminder(day: day, subject: Template.render(rule.subject, fields(then, try customer(inv.customerId))))
     }
 
     /// Sends the reminders that are due.
