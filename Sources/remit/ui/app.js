@@ -648,11 +648,13 @@ async function invoiceEditor(id, params) {
 }
 
 // ---------- customers ----------
-function customerDialog(c, done) {
+async function customerDialog(c, done) {
+  const defaults = c ? null : await act(() => get('/settings'));
+  if (!c && !defaults) return;
   const name = h('input', { type: 'text', value: c ? c.name : '', required: true, maxlength: '200' });
   const email = h('input', { type: 'email', value: c ? c.email : '', placeholder: 'accounts@example.com' });
-  const currency = h('input', { type: 'text', value: c ? c.currency : (state.currency || 'USD'), maxlength: '3', style: 'text-transform:uppercase' });
-  const terms = h('input', { type: 'number', min: '0', max: '365', value: c ? c.termsDays : 14 });
+  const currency = h('input', { type: 'text', value: c ? c.currency : defaults.currency, maxlength: '3', style: 'text-transform:uppercase' });
+  const terms = h('input', { type: 'number', min: '0', max: '365', value: c ? c.termsDays : defaults.defaultTermsDays });
   const address = h('textarea', { rows: '3' }, c ? c.address : '');
   const notes = h('textarea', { rows: '2', placeholder: 'Private. Never shown to the customer.' }, c ? c.notes : '');
   dialog({ title: c ? 'Edit customer' : 'New customer', submit: c ? 'Save changes' : 'Add customer',
