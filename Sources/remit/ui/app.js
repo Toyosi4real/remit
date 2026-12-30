@@ -607,6 +607,8 @@ async function invoiceEditor(id, params) {
     discount = discountInputs(disc, customer.currency, preview, typedDiscount);
     fill(linesHost, editor.el);
     fill(discountHost, discount.kind, discount.value);
+    // Whatever stood here was worked out for the last customer, perhaps in another currency.
+    fill(totals, h('div', { class: 'grand' }, h('span', {}, 'Total'), h('span', {}, money(0, customer.currency))));
     preview();
   }
   const pick = h('select', { onchange: () => {
@@ -642,7 +644,6 @@ async function invoiceEditor(id, params) {
       h('div', { style: 'display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap' }, h('a', { class: 'btn ghost', href: id ? '#/invoices/' + id : '#/invoices' }, 'Cancel'),
         h('button', { class: 'btn', onclick: () => save(false) }, 'Save draft'), h('button', { class: 'btn primary', onclick: () => save(true) }, icon('send'), 'Save and issue')))),
   ]);
-  fill(totals, h('div', { class: 'grand' }, h('span', {}, 'Total'), h('span', {}, money(0, customer.currency))));
   mount(existing ? existing.lines : null, existing ? existing.invoice.discount : null);
 }
 
