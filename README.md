@@ -118,6 +118,8 @@ The console is a client of the same JSON API you can call yourself.
 curl -s http://127.0.0.1:7900/api/reports/aging
 ```
 
+Sending takes `{"deliver": false}` to issue without emailing and `{"redate": true}` to date the draft today.
+
 Amounts are in minor units (`125000` is 1,250.00) and dates are `YYYY-MM-DD`. Errors come back as `{"error": "..."}` with a 400, 401, 403, 404 or 409.
 
 ## Layout

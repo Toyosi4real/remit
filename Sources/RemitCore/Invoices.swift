@@ -202,10 +202,11 @@ extension Ledger {
 
     /// Issues a draft: gives it the next number and makes it payable. With `deliver`, also emails the customer.
     /// The number and the status change are one transaction, so a failed issue never burns a number.
+    /// `redate` dates it today and keeps the same number of days to pay, for a draft that waited longer than it meant to.
     @discardableResult
-    public func sendInvoice(_ id: Int64, deliver: Bool = true) throws -> InvoiceDetail {
+    public func sendInvoice(_ id: Int64, deliver: Bool = true, redate: Bool = false) throws -> InvoiceDetail {
         try write {
-            let row = try invoiceRow(id)
+            var row = try invoiceRow(id)
             guard row.text("status") == "draft" else { throw RemitError.conflict("\(label(row)) has already been issued") }
             guard try db.scalar("SELECT COUNT(*) FROM invoice_lines WHERE invoice_id = ?", [.int(id)]) > 0 else {
                 throw RemitError.invalid("add at least one line before issuing")
@@ -215,6 +216,13 @@ extension Ledger {
             guard !customer.archived else { throw RemitError.conflict("\(customer.name) is archived; restore them to issue this invoice") }
             if deliver, customer.email.isEmpty {
                 throw RemitError.invalid("\(customer.name) has no email address; add one, or issue without emailing")
+            }
+            let written = row.day("issue_day")
+            if redate, written != today {
+                try db.run("UPDATE invoices SET issue_day = ?, due_day = ? WHERE id = ?",
+                           [.of(today), .of(today.adding(days: row.day("due_day").n - written.n)), .int(id)])
+                try log(id, "redated", "Dated \(today.long) instead of \(written.long)")
+                row = try invoiceRow(id)
             }
             var s = settings
             var number = Ledger.formatNumber(prefix: s.numberPrefix, n: s.nextNumber)

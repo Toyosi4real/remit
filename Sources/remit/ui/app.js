@@ -401,9 +401,20 @@ async function invoiceDetail(id) {
   const reload = () => invoiceDetail(id);
   const post = (path, body, done) => act(() => api('POST', `/invoices/${id}/${path}`, body), done).then(r => { if (r) reload(); });
   const buttons = [];
+  // A draft can sit for weeks. Issued as written it would be overdue the moment it arrives, so ask first.
+  const issue = deliver => {
+    const done = deliver ? 'Invoice issued and emailed' : 'Invoice issued';
+    if (i.dueDay >= state.meta.today) return post('send', { deliver }, done);
+    const days = dayNumber(i.dueDay) - dayNumber(i.issueDay);
+    const redate = h('input', { type: 'checkbox', checked: true });
+    dialog({ title: 'This draft is already past due', submit: deliver ? 'Issue and email' : 'Issue', body: [
+      h('p', {}, `It is dated ${day(i.issueDay)} and was due ${day(i.dueDay)}. Issued as it is, the customer receives an overdue invoice.`),
+      h('label', { class: 'check' }, redate, `Date it today instead, due ${day(addDays(state.meta.today, days))}`)],
+      onSubmit: async () => { await api('POST', `/invoices/${id}/send`, { deliver, redate: redate.checked }); toast(done); reload(); } });
+  };
   if (i.status === 'draft') {
-    buttons.push(h('button', { class: 'btn primary', disabled: !d.customer.email, title: d.customer.email ? '' : 'This customer has no email address', onclick: () => post('send', { deliver: true }, 'Invoice issued and emailed') }, icon('send'), 'Issue and email'),
-      h('div', { class: 'split' }, h('button', { class: 'btn', onclick: () => post('send', { deliver: false }, 'Invoice issued') }, 'Issue only'), h('a', { class: 'btn', href: `#/invoices/${id}/edit` }, icon('edit'), 'Edit')),
+    buttons.push(h('button', { class: 'btn primary', disabled: !d.customer.email, title: d.customer.email ? '' : 'This customer has no email address', onclick: () => issue(true) }, icon('send'), 'Issue and email'),
+      h('div', { class: 'split' }, h('button', { class: 'btn', onclick: () => issue(false) }, 'Issue only'), h('a', { class: 'btn', href: `#/invoices/${id}/edit` }, icon('edit'), 'Edit')),
       h('button', { class: 'btn ghost danger', onclick: () => confirmDialog('Delete this draft?', 'The draft is removed for good. It has no number, so nothing is missing from your sequence.', 'Delete draft', async () => { await api('DELETE', '/invoices/' + id); toast('Draft deleted'); location.hash = '#/invoices'; }) }, 'Delete draft'));
   }
   if (i.status === 'open') {

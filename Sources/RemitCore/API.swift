@@ -108,7 +108,7 @@ public final class API: Sendable {
     }
     private struct CustomerPage: Codable { var summary: CustomerSummary; var invoices: [Invoice]; var schedules: [Schedule] }
     private struct PreviewInput: Codable { var lines: [LineInput]; var discount: Discount? }
-    private struct SendInput: Codable { var deliver: Bool? }
+    private struct SendInput: Codable { var deliver: Bool?; var redate: Bool? }
     private struct PauseInput: Codable { var until: Day? }
     private struct PreviewMessage: Codable { var subject: String; var body: String }
     private struct ImportInput: Codable { var name: String?; var csv: String; var currency: String?; var dateOrder: String? }
@@ -250,7 +250,9 @@ public final class API: Sendable {
         case ("POST", 3, "invoices"):
             let iid = try id(r[1])
             switch r[2] {
-            case "send": return json(try ledger.sendInvoice(iid, deliver: (req.body.isEmpty ? nil : try decode(SendInput.self, req).deliver) ?? true))
+            case "send":
+                let how = req.body.isEmpty ? SendInput() : try decode(SendInput.self, req)
+                return json(try ledger.sendInvoice(iid, deliver: how.deliver ?? true, redate: how.redate ?? false))
             case "email": return json(try ledger.emailInvoice(iid))
             case "link": return json(try ledger.replaceLink(iid))
             case "void": return json(try ledger.voidInvoice(iid))

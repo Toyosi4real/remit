@@ -171,6 +171,21 @@ import Testing
         #expect(try w.ledger.invoice(draft).parties.customerAddress == "New Yard")
     }
 
+    @Test func anOldDraftCanBeDatedTodayWhenItIsIssued() throws {
+        let w = try World("2026-03-01")
+        let c = try w.customer()
+        let a = try w.draft(c, issue: "2026-03-01", due: "2026-03-15"), b = try w.draft(c, issue: "2026-03-01", due: "2026-03-15")
+        w.go("2026-04-10")
+        #expect(try w.ledger.sendInvoice(a.id).invoice.state == "overdue")               // as written, when asked for nothing else
+        let api = API(ledger: w.ledger)
+        let r = api.handle(HTTPRequest(method: "POST", path: "/api/invoices/\(b.id)/send", body: Data(#"{"redate":true}"#.utf8)))
+        #expect(r?.status == 200)
+        let sent = try w.reload(b)
+        #expect(sent.issueDay == day("2026-04-10") && sent.dueDay == day("2026-04-24") && sent.state == "sent")
+        #expect(w.mailer.delivered.last?.body.contains("due on 24 April 2026") == true)
+        #expect(try w.ledger.invoice(b.id).events.contains { $0.detail == "Dated 10 April 2026 instead of 1 March 2026" })
+    }
+
     @Test func aDraftLeftBehindByAnArchivedCustomerCannotBeIssued() throws {
         let w = try World()
         let c = try w.customer()
