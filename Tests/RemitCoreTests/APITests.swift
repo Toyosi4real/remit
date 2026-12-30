@@ -72,6 +72,17 @@ import Testing
         #expect(call(api, "POST", "/i/" + inv.token)?.status == 404)
     }
 
+    @Test func testingALinkIsNotReadingTheInvoice() throws {
+        let w = try World()
+        let api = API(ledger: w.ledger)
+        let inv = try w.issued(try w.customer())
+        #expect(call(api, "HEAD", "/i/" + inv.token)?.status == 200)
+        #expect(call(api, "HEAD", "/i/" + String(repeating: "x", count: 24))?.status == 404)
+        #expect(try w.reload(inv).state == "sent")
+        #expect(call(api, "GET", "/i/" + inv.token)?.status == 200)
+        #expect(try w.reload(inv).state == "viewed")
+    }
+
     @Test func theCustomerPageEscapesEverything() throws {
         let w = try World()
         var s = w.ledger.settings

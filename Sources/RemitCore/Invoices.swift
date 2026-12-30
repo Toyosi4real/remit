@@ -399,12 +399,13 @@ extension Ledger {
     }
 
     /// What a customer sees through their private link. The first visit is recorded; drafts and unknown tokens are not found.
-    public func publicInvoice(token: String) throws -> InvoiceDetail {
+    /// `opened` is false when a program only asked whether the page exists.
+    public func publicInvoice(token: String, opened: Bool = true) throws -> InvoiceDetail {
         try write {
             guard token.count >= 16, let row = try db.one(Ledger.invoiceSelect + " WHERE i.token = ?", [.text(token)]),
                   row.text("status") != "draft"
             else { throw RemitError.notFound("this invoice link is not valid") }
-            if row.optInt("viewed_at") == nil, row.text("status") == "open" {
+            if opened, row.optInt("viewed_at") == nil, row.text("status") == "open" {
                 try db.run("UPDATE invoices SET viewed_at = ? WHERE id = ?", [.int(now), .int(row.int("id"))])
                 try log(row.int("id"), "viewed", "Viewed by the customer")
                 try acting(as: "customer") {

@@ -166,8 +166,9 @@ public final class API: Sendable {
         guard let first = parts.first, first == "api" || first == "i" else { return nil }
         do {
             if first == "i" {
-                guard parts.count == 2, req.method == "GET" else { return fail(404, "not found") }
-                let detail = try ledger.publicInvoice(token: parts[1])
+                guard parts.count == 2, req.method == "GET" || req.method == "HEAD" else { return fail(404, "not found") }
+                // HEAD is how mail scanners and chat apps test a link. It must find the page, but nobody has read it.
+                let detail = try ledger.publicInvoice(token: parts[1], opened: req.method == "GET")
                 return HTTPResponse(status: 200, contentType: "text/html; charset=utf-8",
                                     body: Data(InvoicePage.render(detail, settings: ledger.settings).utf8),
                                     headers: ["Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer",
