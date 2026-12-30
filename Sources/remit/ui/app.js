@@ -327,13 +327,13 @@ async function invoiceList(params) {
   const all = await get('/invoices');
   let tab = params.get('state') || 'all';
   let q = '';
-  const tabs = [['all', 'All'], ['draft', 'Drafts'], ['unpaid', 'Unpaid'], ['overdue', 'Overdue'], ['paid', 'Paid']];
+  const tabs = [['all', 'All'], ['draft', 'Drafts'], ['unpaid', 'Unpaid'], ['overdue', 'Overdue'], ['paid', 'Paid'], ['void', 'Void']];
   const matches = (i, t) => t === 'all' || (t === 'unpaid' ? i.status === 'open' : i.state === t);
   const body = h('div', { class: 'card table-wrap' });
   const tabBar = h('div', { class: 'tabs', role: 'tablist' });
   function draw() {
     fill(tabBar, tabs.map(([k, label]) => h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; history.replaceState(null, '', k === 'all' ? '#/invoices' : '#/invoices?state=' + k); draw(); } }, label, h('span', {}, all.filter(i => matches(i, k)).length))));
-    const rows = all.filter(i => matches(i, tab) && (!q || (i.number || 'draft').toLowerCase().includes(q) || i.customerName.toLowerCase().includes(q)));
+    const rows = all.filter(i => matches(i, tab) && (!q || (i.number || 'draft').toLowerCase().includes(q) || i.customerName.toLowerCase().includes(q) || i.poNumber.toLowerCase().includes(q)));
     fill(body, rows.length ? h('table', { class: 'table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Customer'), h('th', { class: 'hide-sm' }, 'Issued'), h('th', {}, 'Due'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Total'), h('th', { class: 'num hide-sm' }, 'Balance'))),
       h('tbody', {}, rows.map(i => h('tr', { class: 'link', tabindex: '0', onclick: () => location.hash = '#/invoices/' + i.id, onkeydown: e => { if (e.key === 'Enter') location.hash = '#/invoices/' + i.id; } },
