@@ -88,7 +88,7 @@ A match is recorded automatically only at 90 or above, with nothing left over an
 
 The matcher learns. When you place a deposit by hand whose description does not name the customer (a parent company paying a subsidiary's bills, a director paying from a personal account), Remit remembers that payer and recognises them on the next statement. Only a person's decision teaches it; its own automatic matches never do. What it has learned is listed on the Bank page and can be forgotten.
 
-Importing is safe to repeat. Each line is fingerprinted, so importing the same file twice, or two statements that overlap, adds nothing, while two identical lines inside one file are both kept. Dates may be written `2026-04-03`, `3 Apr 2026` or in figures. Dates such as `03/04/2026` are read as day-first or month-first from the rest of the file, and when the file cannot settle it Remit asks instead of guessing.
+Importing is safe to repeat. Each line is fingerprinted, so importing the same file twice, or two statements that overlap, adds nothing, while two identical lines inside one file are both kept. Amounts may use a decimal point or a decimal comma, and `CR`, `DR` or a trailing minus for the direction. Dates may be written `2026-04-03`, `3 Apr 2026` or in figures. Dates such as `03/04/2026` are read as day-first or month-first from the rest of the file, and when the file cannot settle it Remit asks instead of guessing.
 
 ## API
 

@@ -345,6 +345,19 @@ extension Ledger {
         return negative && !s.hasPrefix("-") ? "-" + s : s
     }
 
+    /// Whether the amounts in a file use a decimal comma ("1.234,56"). One or two digits after the last mark can only
+    /// be cents, so a single such amount settles it for the file; if some say comma and some say point, nothing is assumed.
+    static func usesDecimalComma(_ amounts: [String]) -> Bool {
+        var comma = false, point = false
+        for amount in amounts {
+            guard let mark = amount.lastIndex(where: { $0 == "," || $0 == "." }) else { continue }
+            let after = amount[amount.index(after: mark)...].prefix { $0.isNumber }.count
+            guard after == 1 || after == 2 else { continue }
+            if amount[mark] == "," { comma = true } else { point = true }
+        }
+        return comma && !point
+    }
+
     /// Reads a bank statement export and keeps the money that came in.
     ///
     /// Importing the same file twice adds nothing the second time, while two identical deposits inside one file
@@ -391,6 +404,15 @@ extension Ledger {
         }
         guard order == "dmy" || order == "mdy" else { throw RemitError.invalid("date order must be auto, dmy or mdy") }
 
+        let moneyCols = [creditCol, amountCol, debitCol].compactMap { $0 }
+        let decimalComma = Ledger.usesDecimalComma(rows.dropFirst().flatMap { row in moneyCols.filter { $0 < row.count }.map { Ledger.plainAmount(row[$0]) } })
+        // With the marks swapped, the usual reading applies, including its check that thousands are grouped in threes.
+        let swapped: [Character: Character] = [",": ".", ".": ","]
+        func amountIn(_ text: String, _ currency: String) throws -> Int64 {
+            let plain = Ledger.plainAmount(text)
+            return try Money.parse(decimalComma ? String(plain.map { swapped[$0] ?? $0 }) : plain, currency: currency)
+        }
+
         return try write {
             var result = ImportResult()
             let importId = try db.run("INSERT INTO bank_imports(name, at, added, duplicates) VALUES(?,?,0,0)", [.text(String(name.prefix(200))), .int(now)])
@@ -405,11 +427,11 @@ extension Ledger {
                 var amount: Int64
                 do {
                     if let creditCol, !cell(creditCol).isEmpty {
-                        amount = try Money.parse(Ledger.plainAmount(cell(creditCol)), currency: cur)
+                        amount = try amountIn(cell(creditCol), cur)
                     } else if let amountCol, !cell(amountCol).isEmpty {
-                        amount = try Money.parse(Ledger.plainAmount(cell(amountCol)), currency: cur)
+                        amount = try amountIn(cell(amountCol), cur)
                     } else if let debitCol, !cell(debitCol).isEmpty {
-                        amount = -abs(try Money.parse(Ledger.plainAmount(cell(debitCol)), currency: cur))
+                        amount = -abs(try amountIn(cell(debitCol), cur))
                     } else { problem("no amount"); continue }
                 } catch let e { problem("\(e)"); continue }
                 guard amount > 0 else { result.skippedDebits += 1; continue }

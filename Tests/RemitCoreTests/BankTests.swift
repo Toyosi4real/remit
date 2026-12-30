@@ -185,6 +185,17 @@ import Testing
         #expect(r.added == 1 && r.skippedDebits == 2 && r.errors.isEmpty)
     }
 
+    @Test func readsAFileWithDecimalCommas() throws {
+        let w = try World("2026-03-20")
+        let r = try w.ledger.importStatement(name: "s.csv", csv: "date;description;amount\n2026-03-12;ACME;1.234,56\n2026-03-13;BETA;2.000\n2026-03-14;RENT;-500,00\n", currency: "EUR", autoMatch: false)
+        #expect(r.added == 2 && r.skippedDebits == 1 && r.errors.isEmpty)
+        #expect(try w.ledger.bankLines().map(\.amount) == [200_000, 123_456])          // 2.000 is two thousand in this file
+        #expect(!Ledger.usesDecimalComma(["1,234", "2,000"]) && !Ledger.usesDecimalComma(["1,234.50"]) && !Ledger.usesDecimalComma([]))
+        // Both kinds in one file: the odd one out is reported, not guessed at.
+        let mixed = try w.ledger.importStatement(name: "m.csv", csv: "date,description,amount\n2026-03-15,ACME,\"12,50\"\n2026-03-15,ACME,13.50\n", autoMatch: false)
+        #expect(mixed.added == 1 && mixed.errors.count == 1)
+    }
+
     @Test func refusesToGuessAmbiguousDates() throws {
         let w = try World("2026-03-20")
         let csv = "date,description,amount\n03/04/2026,A,1.00\n05/06/2026,B,2.00\n"
