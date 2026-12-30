@@ -191,9 +191,12 @@ function shell(section, content) {
         document.documentElement.dataset.theme = next;
         localStorage.setItem('remit-theme', next);
       } }, icon('sun'))));
-  const scrim = h('div', { class: 'scrim', hidden: true, onclick: () => { side.classList.remove('open'); scrim.hidden = true; } });
+  const openMenu = h('button', { class: 'icon-btn', 'aria-label': 'Open menu', 'aria-expanded': 'false', onclick: () => { menu(true); side.querySelector('a').focus(); } }, icon('menu'));
+  const menu = open => { side.classList.toggle('open', open); scrim.hidden = !open; openMenu.setAttribute('aria-expanded', String(open)); };
+  const scrim = h('div', { class: 'scrim', hidden: true, onclick: () => menu(false) });
+  side.addEventListener('keydown', e => { if (e.key === 'Escape' && !scrim.hidden) { menu(false); openMenu.focus(); } });
   const top = h('div', { class: 'topbar' },
-    h('button', { class: 'icon-btn', 'aria-label': 'Open menu', onclick: () => { side.classList.add('open'); scrim.hidden = false; } }, icon('menu')), h('b', {}, 'Remit'));
+    openMenu, h('b', {}, 'Remit'));
   const app = document.getElementById('app');
   fill(app, h('div', { class: 'shell' }, side, h('div', {}, top, scrim, h('main', { class: 'main', id: 'main', tabindex: '-1' }, content))));
 }
