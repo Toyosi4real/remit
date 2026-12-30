@@ -175,6 +175,16 @@ import Testing
         #expect(try w.ledger.bankLines().map(\.day) == [day("2026-04-05"), day("2026-04-03")])
     }
 
+    @Test func readsTheSignsBanksWrite() throws {
+        let read = { (s: String) in try? Money.parse(Ledger.plainAmount(s), currency: "USD") }
+        #expect(read("50.00 DR") == -5_000 && read("50.00dr") == -5_000 && read("1,250.00-") == -125_000 && read("\u{2212}50.00") == -5_000)
+        #expect(read("50.00 CR") == 5_000 && read("$1 250.00") == 125_000 && read("(50.00)") == -5_000 && read("-50.00 DR") == -5_000)
+        #expect(read("-") == nil && read("CR") == nil && read("5-0") == nil)
+        let w = try World("2026-03-20")
+        let r = try w.ledger.importStatement(name: "s.csv", csv: "date,description,amount\n2026-03-12,ACME,80.00 CR\n2026-03-13,RENT,500.00 DR\n2026-03-14,FEE,4.00-\n")
+        #expect(r.added == 1 && r.skippedDebits == 2 && r.errors.isEmpty)
+    }
+
     @Test func refusesToGuessAmbiguousDates() throws {
         let w = try World("2026-03-20")
         let csv = "date,description,amount\n03/04/2026,A,1.00\n05/06/2026,B,2.00\n"

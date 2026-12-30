@@ -329,6 +329,22 @@ extension Ledger {
         return Day(year: year, month: m, day: d)
     }
 
+    /// A statement amount with the ways banks mark its sign made plain: "50.00 DR", "50.00-" and "−50.00" are all money
+    /// out, "50.00 CR" is money in. Spaces between digits only group them.
+    static func plainAmount(_ raw: String) -> String {
+        var s = String(raw.filter { !$0.isWhitespace }.map { $0 == "\u{2212}" || $0 == "\u{2013}" ? "-" : $0 })
+        var negative = false
+        let end = s.suffix(2).uppercased()
+        if (end == "DR" || end == "CR"), s.dropLast(2).last.map({ $0.isNumber || $0 == "." }) == true {
+            negative = end == "DR"
+            s.removeLast(2)
+        } else if s.count > 1, s.hasSuffix("-") {
+            negative = true
+            s.removeLast()
+        }
+        return negative && !s.hasPrefix("-") ? "-" + s : s
+    }
+
     /// Reads a bank statement export and keeps the money that came in.
     ///
     /// Importing the same file twice adds nothing the second time, while two identical deposits inside one file
@@ -389,11 +405,11 @@ extension Ledger {
                 var amount: Int64
                 do {
                     if let creditCol, !cell(creditCol).isEmpty {
-                        amount = try Money.parse(cell(creditCol), currency: cur)
+                        amount = try Money.parse(Ledger.plainAmount(cell(creditCol)), currency: cur)
                     } else if let amountCol, !cell(amountCol).isEmpty {
-                        amount = try Money.parse(cell(amountCol), currency: cur)
+                        amount = try Money.parse(Ledger.plainAmount(cell(amountCol)), currency: cur)
                     } else if let debitCol, !cell(debitCol).isEmpty {
-                        amount = -abs(try Money.parse(cell(debitCol), currency: cur))
+                        amount = -abs(try Money.parse(Ledger.plainAmount(cell(debitCol)), currency: cur))
                     } else { problem("no amount"); continue }
                 } catch let e { problem("\(e)"); continue }
                 guard amount > 0 else { result.skippedDebits += 1; continue }
