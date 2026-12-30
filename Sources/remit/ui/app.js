@@ -1056,6 +1056,8 @@ async function adminProfile(host) {
     defaultTermsDays: h('input', { type: 'number', min: '0', max: '365', value: p.defaultTermsDays }), currency: h('input', { type: 'text', value: p.currency, maxlength: '3', style: 'text-transform:uppercase' }),
     numberPrefix: h('input', { type: 'text', value: p.numberPrefix, maxlength: '12' }), nextNumber: h('input', { type: 'number', min: '1', value: p.nextNumber }),
   };
+  let numberTouched = false;
+  f.nextNumber.addEventListener('input', () => { numberTouched = true; });
   const error = h('p', { class: 'error-text', role: 'alert' });
   const preview = h('div', { class: 'sheet mini', 'aria-label': 'How an invoice will be headed' });
   const number = () => f.numberPrefix.value.trim() + String(Math.max(1, Math.floor(Number(f.nextNumber.value)) || 1)).padStart(4, '0');
@@ -1075,6 +1077,9 @@ async function adminProfile(host) {
       try {
         const next = { businessName: f.businessName.value, businessEmail: f.businessEmail.value, businessAddress: f.businessAddress.value, taxNumber: f.taxNumber.value, paymentInstructions: f.paymentInstructions.value,
           defaultTermsDays: whole(f.defaultTermsDays, 'Default terms'), currency: f.currency.value.trim().toUpperCase(), numberPrefix: f.numberPrefix.value, nextNumber: whole(f.nextNumber, 'Next number') };
+        // Invoices may have been issued since this page was opened, by a schedule or in another tab. Unless the number was
+        // changed on purpose, keep the current one, or saving a new address would try to hand a used number out again.
+        if (!numberTouched) next.nextNumber = (await get('/admin/profile')).nextNumber;
         const saved = await api('PUT', '/admin/profile', next);
         state.meta.business = saved.businessName; toast('Business profile saved'); route();
       } catch (err) { if (err.status !== 401) error.textContent = err.message; }
