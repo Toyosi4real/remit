@@ -31,6 +31,9 @@ body.public { margin: 0; background: #f1f0ec; color: #16191d; font: 14px/1.5 ui-
 .sheet footer { margin-top: 32px; text-align: center; }
 .sheet footer button { font: inherit; font-weight: 600; height: 38px; padding: 0 16px; border-radius: 9px; border: 1px solid #cfccc1; background: #fff; color: #16191d; cursor: pointer; }
 .sheet footer button:hover { background: #f1f0ec; }
+.sheet.gone { max-width: 520px; text-align: center; margin-top: 12vh; }
+.sheet.gone h1 { font: 600 23px/1.25 ui-serif, "New York", Georgia, serif; letter-spacing: -.01em; margin: 0 0 12px; }
+.sheet.gone p { margin: 0 0 8px; color: #4a5058; }
 @media (max-width: 640px) {
   .sheet { padding: 26px 20px; }
   .sheet header { flex-direction: column; } .sheet .meta { text-align: left; }

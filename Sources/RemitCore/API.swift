@@ -128,6 +128,12 @@ public final class API: Sendable {
         return HTTPResponse(status: status, contentType: "application/json; charset=utf-8", body: data, headers: ["Cache-Control": "no-store"])
     }
 
+    private func invoicePage(_ html: String, status: Int = 200) -> HTTPResponse {
+        HTTPResponse(status: status, contentType: "text/html; charset=utf-8", body: Data(html.utf8),
+                     headers: ["Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer",
+                               "Content-Security-Policy": API.contentPolicy])
+    }
+
     private func fail(_ status: Int, _ message: String) -> HTTPResponse { json(Message(error: message), status: status) }
 
     private func decode<T: Decodable>(_ type: T.Type, _ req: HTTPRequest) throws -> T {
@@ -167,13 +173,12 @@ public final class API: Sendable {
         guard let first = parts.first, first == "api" || first == "i" else { return nil }
         do {
             if first == "i" {
-                guard parts.count == 2, req.method == "GET" || req.method == "HEAD" else { return fail(404, "not found") }
+                guard parts.count == 2, req.method == "GET" || req.method == "HEAD" else { return invoicePage(InvoicePage.notFound, status: 404) }
                 // HEAD is how mail scanners and chat apps test a link. It must find the page, but nobody has read it.
-                let detail = try ledger.publicInvoice(token: parts[1], opened: req.method == "GET")
-                return HTTPResponse(status: 200, contentType: "text/html; charset=utf-8",
-                                    body: Data(InvoicePage.render(detail, settings: ledger.settings).utf8),
-                                    headers: ["Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer",
-                                              "Content-Security-Policy": API.contentPolicy])
+                do {
+                    let detail = try ledger.publicInvoice(token: parts[1], opened: req.method == "GET")
+                    return invoicePage(InvoicePage.render(detail, settings: ledger.settings))
+                } catch let e as RemitError where e.kind == .notFound { return invoicePage(InvoicePage.notFound, status: 404) }
             }
             let route = Array(parts.dropFirst())
             if route == ["meta"], req.method == "GET" {
@@ -408,6 +413,20 @@ public enum InvoicePage {
     static func percent(_ bp: Int64) -> String {
         bp % 100 == 0 ? "\(bp / 100)%" : String(format: "%d.%02d%%", bp / 100, bp % 100).replacingOccurrences(of: "0%", with: "%")
     }
+
+    /// For a link that was mistyped or has been replaced. It names no business, because whoever holds a dead link has shown
+    /// no right to know whose it was.
+    static let notFound = """
+        <!doctype html>
+        <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="robots" content="noindex"><title>This invoice link does not work</title>
+        <link rel="stylesheet" href="/invoice.css"></head>
+        <body class="public"><main class="sheet gone">
+        <h1>This invoice link does not work</h1>
+        <p>It may have been replaced by a newer one, or part of it may be missing.</p>
+        <p>Check the most recent email about the invoice, or ask the business that sent it for a new link.</p>
+        </main></body></html>
+        """
 
     public static func render(_ d: InvoiceDetail, settings s: Settings) -> String {
         let inv = d.invoice

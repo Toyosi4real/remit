@@ -87,6 +87,18 @@ import Testing
         #expect(call(api, "POST", "/i/" + inv.token)?.status == 404)
     }
 
+    @Test func aDeadLinkExplainsItselfToTheCustomer() throws {
+        let w = try World()
+        let inv = try w.issued(try w.customer())
+        let api = API(ledger: w.ledger)
+        _ = try w.ledger.replaceLink(inv.id)
+        for path in ["/i/\(inv.token)", "/i/short", "/i/\(inv.token)/more", "/i"] {
+            let page = api.handle(HTTPRequest(method: "GET", path: path))!
+            #expect(page.status == 404 && page.contentType.hasPrefix("text/html") && page.text.contains("ask the business that sent it"))
+            #expect(!page.text.contains("Your business") && page.headers["Cache-Control"] == "no-store")
+        }
+    }
+
     @Test func testingALinkIsNotReadingTheInvoice() throws {
         let w = try World()
         let api = API(ledger: w.ledger)
