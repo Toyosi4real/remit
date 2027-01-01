@@ -452,6 +452,8 @@ function sheet(d) {
       i.status === 'open' ? h('div', { class: 'due' }, h('span', {}, 'Amount due'), h('span', {}, money(i.balance, cur))) : null),
     i.notes ? h('section', { class: 'notes' }, h('h2', {}, 'Notes'), h('p', {}, lines(i.notes))) : null);
 }
+/** A draft the editor saved but left for its own page to issue, because that page has a question to ask first. */
+let issueNext = null;
 async function invoiceDetail(id) {
   const d = await get('/invoices/' + id);
   const i = d.invoice, cur = i.currency;
@@ -519,6 +521,8 @@ async function invoiceDetail(id) {
         h('div', { class: 'card' }, h('div', { class: 'card-head', style: 'padding-bottom:12px' }, h('h2', {}, 'History')),
           h('div', { class: 'timeline' }, d.events.map(e => h('div', { class: EVENT_TONE[e.kind] || '' }, e.detail, h('time', {}, stamp(e.at)))))))),
   ]);
+  if (issueNext === id && i.status === 'draft') issue(!!d.customer.email);
+  issueNext = null;
 }
 function paymentDialog(d, done) {
   const i = d.invoice, cur = i.currency;
@@ -685,6 +689,7 @@ async function invoiceEditor(id, params) {
     if (!saved) return;
     unsaved = null;
     const newId = saved.invoice.id;
+    if (thenSend && saved.invoice.dueDay < state.meta.today) { issueNext = newId; location.hash = '#/invoices/' + newId; return; }
     if (thenSend) {
       const sent = await act(() => api('POST', `/invoices/${newId}/send`, { deliver: !!customer.email }), customer.email ? 'Invoice issued and emailed' : 'Invoice issued');
       if (!sent) { location.hash = '#/invoices/' + newId; return; }
