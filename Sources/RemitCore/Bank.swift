@@ -124,9 +124,13 @@ public struct OpenInvoice: Equatable, Sendable {
     public var balance: Int64
     public var dueDay: Day
     public var issueDay: Day?
+    /// The number and name as the matcher compares them, worked out once and not again for every deposit.
+    let reference: Matcher.Reference
+    let nameWords: [String]
     public init(id: Int64, number: String, customerId: Int64, customerName: String, balance: Int64, dueDay: Day, issueDay: Day? = nil) {
         self.id = id; self.number = number; self.customerId = customerId; self.customerName = customerName
         self.balance = balance; self.dueDay = dueDay; self.issueDay = issueDay
+        reference = Matcher.Reference(number); nameWords = Matcher.nameWords(customerName)
     }
 }
 
@@ -155,43 +159,73 @@ public enum Matcher {
 
     static func squash(_ s: String) -> String { String(s.uppercased().filter { $0.isLetter || $0.isNumber }) }
 
+    /// An invoice number, taken apart the way it is looked for.
+    struct Reference: Equatable, Sendable {
+        let needle: [Character]
+        let letters: String
+        let sequence: Int?
+        init(_ number: String) {
+            let target = squash(number)
+            let digits = String(target.reversed().prefix { $0.isNumber }.reversed())
+            needle = Array(target)
+            letters = String(target.dropLast(digits.count))
+            sequence = Int(digits)
+        }
+    }
+
+    /// A bank description, taken apart once for all the invoices it is held against.
+    struct Reading {
+        let squashed: String
+        let hay: [Character]
+        let words: Set<String>
+        /// The words that end in digits: what comes before them, how many digits, and the number they make.
+        let numbered: [(letters: String, digits: Int, value: Int)]
+        init(_ description: String) {
+            squashed = squash(description)
+            hay = Array(squashed)
+            words = Set(tokens(description))
+            // Words are split on spaces only, so "PO-0042" stays one word and its PO prefix rules it out.
+            numbered = description.uppercased().split(whereSeparator: { $0.isWhitespace || ",;:()[]".contains($0) }).compactMap {
+                let token = squash(String($0))
+                let digits = String(token.reversed().prefix { $0.isNumber }.reversed())
+                guard !digits.isEmpty, digits.count <= 12, let value = Int(digits) else { return nil }
+                return (String(token.dropLast(digits.count)), digits.count, value)
+            }
+        }
+    }
+
     /// 2 when the description carries the invoice number itself, 1 when it carries just its digits, else 0.
-    static func referenceStrength(number: String, description: String) -> Int {
-        let target = squash(number)
-        let hay = Array(squash(description))
-        let needle = Array(target)
-        guard !needle.isEmpty else { return 0 }
+    static func referenceStrength(number: String, description: String) -> Int { strength(of: Reference(number), in: Reading(description)) }
+
+    static func strength(of reference: Reference, in text: Reading) -> Int {
+        let needle = reference.needle, hay = text.hay
+        guard let first = needle.first else { return 0 }
         if hay.count >= needle.count {
-            for start in 0...(hay.count - needle.count) where Array(hay[start..<start + needle.count]) == needle {
+            for start in 0...(hay.count - needle.count) where hay[start] == first && hay[start..<start + needle.count].elementsEqual(needle) {
                 // INV-0042 must not match inside INV-00421, nor 0042 inside 10042.
                 let after = start + needle.count
                 if after < hay.count, hay[after].isNumber { continue }
-                if needle[0].isNumber, start > 0, hay[start - 1].isNumber { continue }
+                if first.isNumber, start > 0, hay[start - 1].isNumber { continue }
                 return 2
             }
         }
-        let digits = String(target.reversed().prefix { $0.isNumber }.reversed())
-        let letters = String(target.dropLast(digits.count))
-        guard let sequence = Int(digits) else { return 0 }
-        // Words are split on spaces only, so "PO-0042" stays one word and its PO prefix rules it out.
-        let words = description.uppercased().split(whereSeparator: { $0.isWhitespace || ",;:()[]".contains($0) }).map { squash(String($0)) }
-        for token in words {
-            let tokenDigits = String(token.reversed().prefix { $0.isNumber }.reversed())
-            let tokenLetters = String(token.dropLast(tokenDigits.count))
-            guard !tokenDigits.isEmpty, tokenDigits.count <= 12, Int(tokenDigits) == sequence else { continue }
-            if !tokenLetters.isEmpty { if tokenLetters == letters { return 2 } else { continue } }
-            if tokenDigits.count >= 3 { return 1 }
+        guard let sequence = reference.sequence else { return 0 }
+        for word in text.numbered where word.value == sequence {
+            if !word.letters.isEmpty { if word.letters == reference.letters { return 2 } else { continue } }
+            if word.digits >= 3 { return 1 }
         }
         return 0
     }
 
+    /// The words of a customer's name that tell them from another.
+    static func nameWords(_ name: String) -> [String] { tokens(name).filter { $0.count >= 3 && !noise.contains($0) } }
+
     /// The share of the customer's distinctive name words that appear in the description.
-    static func nameScore(name: String, description: String) -> Double {
-        let words = tokens(name).filter { $0.count >= 3 && !noise.contains($0) }
+    static func nameScore(name: String, description: String) -> Double { score(nameWords(name), in: Reading(description)) }
+
+    static func score(_ words: [String], in text: Reading) -> Double {
         guard !words.isEmpty else { return 0 }
-        let present = Set(tokens(description))
-        let squashed = squash(description)
-        let hits = words.filter { present.contains($0) || ($0.count >= 5 && squashed.contains($0)) }.count
+        let hits = words.filter { text.words.contains($0) || ($0.count >= 5 && text.squashed.contains($0)) }.count
         return Double(hits) / Double(words.count)
     }
 
@@ -207,8 +241,10 @@ public enum Matcher {
             candidates.append(Suggestion(allocations: allocations, score: score, reasons: reasons, auto: false, leftover: amount - used))
         }
         let byDue = open.sorted { $0.dueDay != $1.dueDay ? $0.dueDay < $1.dueDay : $0.id < $1.id }
-        let strength = Dictionary(uniqueKeysWithValues: byDue.map { ($0.id, referenceStrength(number: $0.number, description: description)) })
-        var names = Dictionary(byDue.map { ($0.customerId, nameScore(name: $0.customerName, description: description)) }, uniquingKeysWith: { a, _ in a })
+        let text = Reading(description)
+        let strength = Dictionary(uniqueKeysWithValues: byDue.map { ($0.id, self.strength(of: $0.reference, in: text)) })
+        var names: [Int64: Double] = [:]
+        for inv in byDue where names[inv.customerId] == nil { names[inv.customerId] = score(inv.nameWords, in: text) }
         var learned: Int64?
         if let knownPayer, let score = names[knownPayer], score < 0.5 {
             names[knownPayer] = 1
