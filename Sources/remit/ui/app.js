@@ -884,7 +884,7 @@ async function bank(params) {
     const r = await act(() => statementText(file).then(csv => api('POST', '/bank/import', { name: file.name, csv, currency: currency.value, dateOrder: order.value })));
     fileInput.value = '';
     if (!r) return;
-    toast(`${plural(r.added, 'deposit')} added, ${r.autoMatched} matched automatically` + (r.duplicates ? `, ${r.duplicates} already imported` : ''));
+    toast(`${plural(r.added, 'deposit')} added, ${r.autoMatched} matched automatically` + (r.duplicates ? `, ${r.duplicates} already imported` : '') + (r.skippedDebits ? `, ${r.skippedDebits} paid out and left aside` : ''));
     await reload();
     if (r.errors && r.errors.length) dialog({ title: 'Some rows were skipped', body: h('pre', { class: 'msg' }, r.errors.join('\n')) });
   }
