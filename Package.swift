@@ -8,12 +8,18 @@ let package = Package(
         .executable(name: "remit", targets: ["remit"]),
         .library(name: "RemitCore", targets: ["RemitCore"]),
     ],
+    dependencies: [
+        // Swift has no password hashing or SHA-256 of its own on Linux. This is Apple's, and the only package Remit asks for.
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "4.0.0"),
+    ],
     targets: [
         .systemLibrary(
             name: "CSQLite",
             providers: [.apt(["libsqlite3-dev"]), .brew(["sqlite"])]
         ),
-        .target(name: "RemitCore", dependencies: ["CSQLite"]),
+        .target(name: "RemitCore", dependencies: [
+            "CSQLite", .product(name: "Crypto", package: "swift-crypto"), .product(name: "CryptoExtras", package: "swift-crypto"),
+        ]),
         .executableTarget(
             name: "remit",
             dependencies: ["RemitCore"],
