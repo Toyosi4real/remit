@@ -167,6 +167,11 @@ func run() -> Never {
         fail("the access key must be at least 16 characters; try: openssl rand -hex 16", code: 2)
     }
 
+    // It travels in a header, where browsers send nothing but plain characters and spaces at the ends are dropped.
+    if let key, !key.utf8.allSatisfy({ $0 > 32 && $0 < 127 }) {
+        fail("the access key can only have letters, digits and symbols from an English keyboard, with no spaces", code: 2)
+    }
+
     // Anyone who can reach the port can read every invoice, so an open address needs a key.
     if !HostGuard.isLoopback(host), key == nil {
         fail("refusing to listen on \(host) without an access key: pass --key or set REMIT_KEY", code: 2)
