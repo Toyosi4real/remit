@@ -255,7 +255,7 @@ function barChart(groups, series, cur, opts = {}) {
   const W = 720, H = opts.height || 240, L = 52, R = 8, T = 10, B = 26;
   const max = niceMax(Math.max(1, ...groups.flatMap(g => g.values)));
   const host = h('div', { class: 'chart' });
-  const svg = h('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': opts.label || 'Chart' });
+  const svg = h('svg', { viewBox: `0 0 ${W} ${H}`, role: 'group', 'aria-label': opts.label || 'Chart' });
   const y = v => T + (H - T - B) * (1 - v / max);
   // One style for the whole axis: all compact (£5K, £10K) or all plain, never a mix.
   const major = 10 ** exponent(cur);
@@ -278,7 +278,7 @@ function barChart(groups, series, cur, opts = {}) {
       svg.append(h('path', { fill: series[k].color, d: `M${x} ${H - B}V${top + r}a${r} ${r} 0 0 1 ${r}-${r}h${bw - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}V${H - B}z` }));
     });
     if (groups.length <= 14 || i % 2 === 0) svg.append(h('g', { class: 'axis' }, h('text', { x: L + slot * i + slot / 2, y: H - 8, 'text-anchor': 'middle' }, g.label)));
-    const hit = h('rect', { class: 'hit', x: L + slot * i, y: T, width: slot, height: H - T - B, tabindex: '0', 'aria-label': `${g.title}: ` + series.map((s, k) => `${s.name} ${money(g.values[k], cur)}`).join(', ') });
+    const hit = h('rect', { class: 'hit', x: L + slot * i, y: T, width: slot, height: H - T - B, tabindex: '0', role: 'img', 'aria-label': `${g.title}: ` + series.map((s, k) => `${s.name} ${money(g.values[k], cur)}`).join(', ') });
     const show = () => { hit.classList.add('on'); tip.show((L + slot * i + slot / 2) / W * host.clientWidth, Math.min(...g.values.map(y)) / H * host.clientHeight, g.title, series.map((s, k) => [s.name, money(g.values[k], cur)]).concat(g.extra || [])); };
     const hide = () => { hit.classList.remove('on'); tip.hide(); };
     hit.addEventListener('mouseenter', show); hit.addEventListener('mouseleave', hide);
@@ -292,7 +292,7 @@ const AGES = [['current', 'Not yet due', '--age-0'], ['d30', '1 to 30 days late'
 function agingBlock(totals, cur) {
   if (!totals.total) return h('div', { class: 'empty' }, h('b', {}, 'Nothing is owed'), 'Every issued invoice has been paid.');
   return h('div', {},
-    h('div', { class: 'agebar', role: 'img', 'aria-label': 'Share of money owed by how late it is' },
+    h('div', { class: 'agebar', 'aria-hidden': 'true' },
       AGES.filter(a => totals[a[0]] > 0).map(a => h('i', { style: `flex:${totals[a[0]]};background:var(${a[2]})`, title: `${a[1]}: ${money(totals[a[0]], cur)}` }))),
     h('div', { class: 'agelist' }, AGES.map(a => h('div', {}, h('i', { style: `background:var(${a[2]})` }), h('span', {}, a[1]), h('b', {}, money(totals[a[0]], cur))))));
 }
