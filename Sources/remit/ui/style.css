@@ -87,6 +87,7 @@ h1, h2, h3, p { margin: 0; }
 .icon-btn:hover { background: var(--sunken); color: var(--ink); }
 .icon-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 label.field { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; font-weight: 550; color: var(--ink-2); min-width: 0; }
+label.field :is(input, select, textarea) { font-size: 14px; font-weight: 400; }
 label.field .hint { font-weight: 400; color: var(--ink-3); }
 input[type=text], input[type=email], input[type=number], input[type=date], input[type=search], input[type=password], select, textarea {
   width: 100%; height: 36px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); min-width: 0; }
