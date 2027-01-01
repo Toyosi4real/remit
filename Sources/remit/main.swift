@@ -181,6 +181,10 @@ func run() -> Never {
     }
 
     lockFolder(dataDir)
+    // The address comes first: opening the books catches up on reminders and points invoice links at this port, and a
+    // server that then failed to start would have done both for nothing.
+    let server: Server
+    do { server = try Server(host: host, port: port) } catch { fail("\(error)", code: 1) }
     // Books from before files were made private.
     for name in ["remit.sqlite", "remit.sqlite-wal", "remit.sqlite-shm"] where FileManager.default.fileExists(atPath: dataDir + "/" + name) {
         chmod(dataDir + "/" + name, 0o600)
@@ -244,19 +248,14 @@ func run() -> Never {
         return HTTPResponse(status: 200, contentType: asset.type, body: body, headers: ["ETag": tag, "Cache-Control": "no-cache", "Content-Security-Policy": API.contentPolicy, "Referrer-Policy": "no-referrer"])
     }
     let logging = logRequests
-    let server: Server
-    do {
-        server = try Server(host: host, port: port) { request in
-            guard logging else { return respond(request) }
-            let started = DispatchTime.now().uptimeNanoseconds
-            let response = respond(request)
-            let ms = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
-            print("\(LogLine.clean(request.method)) \(LogLine.path(request.path)) \(response.status) \(String(format: "%.1f", ms))ms")
-            fflush(nil)
-            return response
-        }
-    } catch {
-        fail("\(error)", code: 1)
+    let answer: Server.Handler = { request in
+        guard logging else { return respond(request) }
+        let started = DispatchTime.now().uptimeNanoseconds
+        let response = respond(request)
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
+        print("\(LogLine.clean(request.method)) \(LogLine.path(request.path)) \(response.status) \(String(format: "%.1f", ms))ms")
+        fflush(nil)
+        return response
     }
 
     // Recurring invoices and reminders run once a minute for as long as the server is up, and the day's backup with them.
@@ -295,7 +294,7 @@ func run() -> Never {
     print("remit: console at http://\(host):\(port)\(key == nil ? "" : " (access key required)")")
     print("remit: data in \(dataDir)")
     fflush(nil)     // the address is visible at once even when output goes to a file
-    server.run()
+    server.run(answer)
     _ = sources
     exit(0)
 }

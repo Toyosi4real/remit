@@ -17,7 +17,8 @@ final class Server: @unchecked Sendable {
     typealias Handler = @Sendable (HTTPRequest) -> HTTPResponse
 
     private let fd: Int32
-    private let handler: Handler
+    /// The port it listens on, which the system picks when asked for port 0.
+    let port: Int
     private let slots = DispatchSemaphore(value: 64)
     static let maxHeader = 16 * 1024
     static let maxBody = 4 * 1024 * 1024
@@ -25,9 +26,9 @@ final class Server: @unchecked Sendable {
     /// so a client sending one byte at a time could hold a place forever and 64 of them would shut everyone out.
     static let headerSeconds = 15.0, requestSeconds = 60.0
 
-    init(host: String, port: Int, handler: @escaping Handler) throws {
-        self.handler = handler
-        fd = socket(AF_INET, streamType, 0)
+    /// Takes the address at once. Connections wait in line until `run`.
+    init(host: String, port: Int) throws {
+        let fd = socket(AF_INET, streamType, 0)
         guard fd >= 0 else { throw ServerError(description: "cannot create a socket") }
         var yes: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
@@ -50,9 +51,16 @@ final class Server: @unchecked Sendable {
             close(fd)
             throw ServerError(description: "cannot listen on \(host):\(port)")
         }
+        var given = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let known = withUnsafeMutablePointer(to: &given) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        self.fd = fd
+        self.port = known == 0 ? Int(in_port_t(bigEndian: given.sin_port)) : port
     }
 
-    func run() {
+    func run(_ handler: @escaping Handler) {
         while true {
             let client = accept(fd, nil, nil)
             if client < 0 {
@@ -63,7 +71,7 @@ final class Server: @unchecked Sendable {
             slots.wait()
             Thread.detachNewThread { [self] in
                 defer { close(client); slots.signal() }
-                serve(client)
+                serve(client, handler)
             }
         }
     }
@@ -73,7 +81,7 @@ final class Server: @unchecked Sendable {
         close(fd)
     }
 
-    private func serve(_ client: Int32) {
+    private func serve(_ client: Int32, _ handler: Handler) {
         var timeout = timeval(tv_sec: 10, tv_usec: 0)
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
