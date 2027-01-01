@@ -233,6 +233,27 @@ extension Ledger {
         return kept
     }
 
+    /// Copies the books in the file `source` to a new file, whether or not a server is running on them.
+    ///
+    /// Opening them as a `Ledger` would upgrade them, and the moment before an upgrade is exactly when people make a copy:
+    /// perhaps with an older server still running on the file. So they are only read, and the copy is noted in their audit
+    /// log only when they are already of this build's version. Returns how many invoices were copied.
+    @discardableResult
+    public static func backup(from source: String, to path: String, clock: Clock = .system) throws -> Int64 {
+        let files = FileManager.default
+        guard files.fileExists(atPath: source) else { throw RemitError.notFound("there is no database at \(source)") }
+        guard !files.fileExists(atPath: path) else { throw RemitError.conflict("\(path) already exists") }
+        let db = try Database(path: source)
+        let version = try db.scalar("PRAGMA user_version")
+        guard version >= 1 else { throw RemitError.invalid("\(source) does not hold remit's books") }
+        try db.copy(to: path)
+        if version == schemaVersion {
+            let ledger = try Ledger(path: source, clock: clock)
+            try ledger.acting(as: "command line") { try ledger.noteBackup(name: URL(fileURLWithPath: path).lastPathComponent, sizeBytes: fileSize(path)) }
+        }
+        return try Database(path: path).scalar("SELECT COUNT(*) FROM invoices")
+    }
+
     /// Before a newer build changes the shape of the books, keeps a copy as the older build left them, so an upgrade
     /// can be undone. Returns the copy's name, or nil when there is nothing to upgrade.
     @discardableResult

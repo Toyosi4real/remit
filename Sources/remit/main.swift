@@ -49,12 +49,9 @@ func backup(_ args: [String]) -> Never {
     let source = dataDir + "/remit.sqlite"
     guard FileManager.default.fileExists(atPath: source) else { fail("there is no database in \(dataDir)", code: 1) }
     do {
-        let ledger = try Ledger(path: source)
-        try ledger.backup(to: out)
+        let invoices = try Ledger.backup(from: source, to: out)
         let size = ((try? FileManager.default.attributesOfItem(atPath: out))?[.size] as? NSNumber)?.intValue ?? 0
-        // The copy is noted in the live books, credited to the command line, so the admin page shows it was taken.
-        try ledger.acting(as: "command line") { try ledger.noteBackup(name: URL(fileURLWithPath: out).lastPathComponent, sizeBytes: Int64(size)) }
-        print("remit: \(try ledger.invoices().count) invoices copied to \(out) (\(size / 1024) KB)")
+        print("remit: \(invoices) invoices copied to \(out) (\(size / 1024) KB)")
         exit(0)
     } catch let error as RemitError {
         fail(error.message, code: 1)

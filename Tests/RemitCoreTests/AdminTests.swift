@@ -137,6 +137,23 @@ import Testing
         #expect(throws: (any Error).self) { try w.ledger.backup(to: dir + "/no such folder/copy.sqlite") }
     }
 
+    @Test func aCopyFromTheCommandLineDoesNotUpgradeTheBooks() throws {
+        let dir = try scratchFolder()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let live = dir + "/remit.sqlite"
+        let w = try World(path: live)
+        try w.issued(try w.customer())
+        #expect(try Ledger.backup(from: live, to: dir + "/now.sqlite") == 1)
+        let noted = try w.ledger.auditLog(limit: 1).entries[0]
+        #expect(noted.action == "backup.taken" && noted.label == "now.sqlite" && noted.actor == "command line")
+        try rewind(w.ledger.db, to: 5)
+        #expect(try Ledger.backup(from: live, to: dir + "/old.sqlite") == 1)
+        #expect(try w.ledger.db.scalar("PRAGMA user_version") == 5)
+        #expect(try Database(path: dir + "/old.sqlite").scalar("PRAGMA user_version") == 5)
+        #expect(failure { try Ledger.backup(from: live, to: dir + "/old.sqlite") }?.kind == .conflict)
+        #expect(failure { try Ledger.backup(from: dir + "/none.sqlite", to: dir + "/x.sqlite") }?.kind == .notFound)
+    }
+
     @Test func restoringPutsABackupInPlaceAndKeepsWhatWasThere() throws {
         let dir = try scratchFolder()
         defer { try? FileManager.default.removeItem(atPath: dir) }
