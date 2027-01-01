@@ -203,6 +203,18 @@ public final class API: Sendable {
         return v
     }
 
+    private func number(_ name: String, _ req: HTTPRequest) throws -> Int? {
+        guard let raw = req.query[name], !raw.isEmpty else { return nil }
+        guard let n = Int(raw), n >= 0 else { throw RemitError.invalid("“\(name)” must be a whole number") }
+        return n
+    }
+
+    private func choice(_ name: String, _ req: HTTPRequest, _ allowed: [String]) throws -> String? {
+        guard let raw = req.query[name], !raw.isEmpty else { return nil }
+        guard allowed.contains(raw) else { throw RemitError.invalid("“\(name)” must be one of: " + allowed.joined(separator: ", ")) }
+        return raw
+    }
+
     private func auditFilter(_ req: HTTPRequest) throws -> AuditFilter {
         let text = { (name: String) in req.query[name].flatMap { $0.isEmpty ? nil : $0 } }
         let day = { (name: String) throws -> Day? in
@@ -241,7 +253,8 @@ public final class API: Sendable {
         case ("POST", 3, "customers") where r[2] == "restore": return json(try ledger.restoreCustomer(try id(r[1])))
 
         case ("GET", 1, "invoices"):
-            return json(try ledger.invoices(state: req.query["state"], customerId: req.query["customer"].flatMap { Int64($0) }, search: req.query["q"]))
+            return json(try ledger.invoices(state: try choice("state", req, ["all", "draft", "sent", "viewed", "partial", "overdue", "paid", "void", "unpaid"]),
+                                            customerId: try number("customer", req).map(Int64.init), search: req.query["q"]))
         case ("POST", 1, "invoices"): return json(try ledger.createInvoice(try decode(InvoiceInput.self, req)), status: 201)
         case ("GET", 2, "invoices"): return json(try ledger.invoice(try id(r[1])))
         case ("PUT", 2, "invoices"): return json(try ledger.updateInvoice(try id(r[1]), try decode(InvoiceInput.self, req)))
@@ -288,7 +301,7 @@ public final class API: Sendable {
             return json(Done())
         case ("POST", 1, "tick"): return json(try ledger.tick(byHand: true))
 
-        case ("GET", 1, "bank"): return json(try ledger.bankLines(state: req.query["state"]))
+        case ("GET", 1, "bank"): return json(try ledger.bankLines(state: try choice("state", req, ["all", "review", "unmatched", "partial", "matched", "ignored"])))
         case ("GET", 2, "bank") where r[1] == "payers": return json(try ledger.learnedPayers())
         case ("DELETE", 3, "bank") where r[1] == "payers":
             try ledger.forgetPayer(try id(r[2]))
@@ -333,18 +346,13 @@ public final class API: Sendable {
         case ("GET", 2, "admin") where r[1] == "profile": return json(ledger.profile)
         case ("PUT", 2, "admin") where r[1] == "profile": return json(try ledger.updateProfile(try decode(BusinessProfile.self, req)))
         case ("GET", 2, "admin") where r[1] == "audit":
-            let number = { (name: String, fallback: Int) throws -> Int in
-                guard let raw = req.query[name], !raw.isEmpty else { return fallback }
-                guard let n = Int(raw), n >= 0 else { throw RemitError.invalid("“\(name)” must be a whole number") }
-                return n
-            }
-            return json(try ledger.auditLog(try auditFilter(req), offset: try number("offset", 0), limit: try number("limit", 50)))
+            return json(try ledger.auditLog(try auditFilter(req), offset: try number("offset", req) ?? 0, limit: try number("limit", req) ?? 50))
 
         case ("GET", 2, "reports"):
             switch r[1] {
             case "aging": return json(try ledger.aging(currency: currency))
-            case "cash": return json(try ledger.cash(currency: currency, months: Int(req.query["months"] ?? "") ?? 12))
-            case "forecast": return json(try ledger.forecast(currency: currency, weeks: Int(req.query["weeks"] ?? "") ?? 8))
+            case "cash": return json(try ledger.cash(currency: currency, months: try number("months", req) ?? 12))
+            case "forecast": return json(try ledger.forecast(currency: currency, weeks: try number("weeks", req) ?? 8))
             default: throw RemitError.notFound("not found")
             }
         case ("GET", 2, "export"):

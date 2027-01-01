@@ -55,6 +55,21 @@ import Testing
         #expect(call(api, "GET", "/") == nil && call(api, "GET", "/app.js") == nil)
     }
 
+    @Test func aFilterThatMakesNoSenseIsRefused() throws {
+        let w = try World()
+        let a = try w.customer("Acme Ltd"), b = try w.customer("Other Co")
+        try w.issued(a); try w.issued(b)
+        let api = API(ledger: w.ledger)
+        let get = { (path: String, query: [String: String]) in api.handle(HTTPRequest(method: "GET", path: path, query: query))! }
+        #expect(try JSONDecoder().decode([Invoice].self, from: get("/api/invoices", ["customer": "\(a.id)", "state": "unpaid"]).body).map(\.customerId) == [a.id])
+        // These used to list every customer's invoices, no invoices and twelve months.
+        #expect(get("/api/invoices", ["customer": "acme"]).status == 400)
+        #expect(get("/api/invoices", ["state": "late"]).text.contains("must be one of: all, draft"))
+        #expect(get("/api/reports/cash", ["months": "six"]).status == 400)
+        #expect(get("/api/bank", ["state": "open"]).status == 400)
+        #expect(get("/api/bank", ["state": ""]).status == 200)
+    }
+
     @Test func aKeyLocksTheAPIButNotTheCustomersLink() throws {
         let w = try World()
         let api = API(ledger: w.ledger, key: "s3cret-key")
