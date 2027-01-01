@@ -383,8 +383,10 @@ function saveAs(blob, name) {
 }
 async function download(path, name) {
   const text = await act(() => get(path));
-  if (text != null) saveAs(new Blob([text], { type: 'text/csv' }), name);
+  if (text != null) saveCsv(text, name);
 }
+/** Excel reads a CSV in the computer's old regional encoding, turning "Café" into "CafÃ©", unless the file starts with this mark. */
+const saveCsv = (text, name) => saveAs(new Blob(['\uFEFF', text], { type: 'text/csv;charset=utf-8' }), name);
 /** The same for a file that is not text, such as a backup: the bytes are kept exactly as sent. */
 async function downloadFile(path, name) {
   await act(async () => {
@@ -1004,7 +1006,7 @@ function paymentsDialog() {
       const q = new URLSearchParams(); if (from.value) q.set('from', from.value); if (to.value) q.set('to', to.value);
       const csv = await get('/export/payments.csv?' + q);
       if (csv.trim().split('\n').length < 2) throw new Error('No payments were received in that period');
-      saveAs(new Blob([csv], { type: 'text/csv' }), `payments-${from.value || 'first'}-to-${to.value || state.meta.today}.csv`);
+      saveCsv(csv, `payments-${from.value || 'first'}-to-${to.value || state.meta.today}.csv`);
     } });
 }
 async function reports() {
