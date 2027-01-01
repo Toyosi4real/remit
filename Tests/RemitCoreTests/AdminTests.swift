@@ -124,6 +124,19 @@ import Testing
         #expect(try w.ledger.auditLog().total == 0)
     }
 
+    @Test func anInterruptedBackupIsNotMistakenForAWholeOne() throws {
+        let dir = try scratchFolder()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let w = try World(path: dir + "/remit.sqlite")
+        // Left behind by a server that lost power halfway through an earlier copy.
+        let path = dir + "/it's a copy.sqlite"
+        try Data("half a database".utf8).write(to: URL(fileURLWithPath: path + ".partial"))
+        try w.ledger.backup(to: path)
+        #expect(try Ledger(path: path).integrityCheck().ok)
+        #expect(!FileManager.default.fileExists(atPath: path + ".partial"))
+        #expect(throws: (any Error).self) { try w.ledger.backup(to: dir + "/no such folder/copy.sqlite") }
+    }
+
     @Test func restoringPutsABackupInPlaceAndKeepsWhatWasThere() throws {
         let dir = try scratchFolder()
         defer { try? FileManager.default.removeItem(atPath: dir) }

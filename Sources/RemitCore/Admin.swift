@@ -169,7 +169,6 @@ extension Ledger {
             let name = try Ledger.freeBackupName(in: folder, at: now)
             let path = folder + "/" + name
             do { try backup(to: path) } catch let e as RemitError { throw e } catch {
-                try? FileManager.default.removeItem(atPath: path)
                 throw RemitError.conflict("the backup could not be written: \(error)")
             }
             let file = BackupFile(name: name, sizeBytes: Ledger.fileSize(path), createdAt: now)
@@ -223,9 +222,8 @@ extension Ledger {
             let folder = dataDirectory + "/backups"
             try files.createDirectory(atPath: folder, withIntermediateDirectories: true)
             let name = try freeBackupName(in: folder, at: clock.now())
-            do { try Database(path: live).exec("VACUUM INTO '\((folder + "/" + name).replacingOccurrences(of: "'", with: "''"))'") } catch {
+            do { try Database(path: live).copy(to: folder + "/" + name) } catch {
                 // Too damaged to copy cleanly, which may be why this is being run: keep the file as it is.
-                try? files.removeItem(atPath: folder + "/" + name)
                 try files.copyItem(atPath: live, toPath: folder + "/" + name)
             }
             kept = name
@@ -245,7 +243,7 @@ extension Ledger {
         guard version >= 1, version < schemaVersion else { return nil }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let name = try freeBackupName(in: folder, at: clock.now())
-        try db.exec("VACUUM INTO '\((folder + "/" + name).replacingOccurrences(of: "'", with: "''"))'")
+        try db.copy(to: folder + "/" + name)
         return name
     }
 

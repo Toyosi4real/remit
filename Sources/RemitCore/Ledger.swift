@@ -75,7 +75,7 @@ public final class Ledger: @unchecked Sendable {
     /// SQLite takes the copy from a single read snapshot.
     public func backup(to path: String) throws {
         guard !FileManager.default.fileExists(atPath: path) else { throw RemitError.conflict("\(path) already exists") }
-        try locked { try db.exec("VACUUM INTO '\(path.replacingOccurrences(of: "'", with: "''"))'") }
+        try locked { try db.copy(to: path) }
     }
 
     /// Saves settings that are already known to be valid.

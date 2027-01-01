@@ -68,6 +68,25 @@ final class Database {
         guard rc == SQLITE_OK else { throw fail(rc) }
     }
 
+    /// Writes a complete copy of this database to a new file: one read snapshot, so it is safe while others write.
+    ///
+    /// It is written under another name, flushed to the disk and only then given its own, so a file called a backup is
+    /// always a whole one, whatever stops the machine halfway.
+    func copy(to path: String) throws {
+        let files = FileManager.default, partial = path + ".partial"
+        try? files.removeItem(atPath: partial)
+        do {
+            try exec("VACUUM INTO '\(partial.replacingOccurrences(of: "'", with: "''"))'")
+            let written = try FileHandle(forUpdating: URL(fileURLWithPath: partial))
+            try written.synchronize()
+            try written.close()
+            try files.moveItem(atPath: partial, toPath: path)
+        } catch {
+            try? files.removeItem(atPath: partial)
+            throw error
+        }
+    }
+
     private func prepare(_ sql: String, _ binds: [SQLValue]) throws -> OpaquePointer {
         var stmt = cache[sql]
         if stmt == nil {
