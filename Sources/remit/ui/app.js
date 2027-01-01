@@ -236,6 +236,8 @@ function currencyPicker(currencies) {
 function showGate() {
   const input = h('input', { type: 'password', placeholder: 'Access key', autocomplete: 'current-password', 'aria-label': 'Access key' });
   const error = h('p', { class: 'error-text', role: 'alert' });
+  document.querySelectorAll('dialog[open]').forEach(d => d.close());
+  unsaved = null;
   document.getElementById('app').replaceChildren(h('div', { class: 'gate' }, h('form', { class: 'card stack', onsubmit: async e => {
     e.preventDefault();
     state.key = input.value;
