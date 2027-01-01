@@ -16,11 +16,14 @@ public enum SQLValue: Equatable, Sendable, ExpressibleByIntegerLiteral, Expressi
 }
 
 public struct Row {
-    let values: [String: SQLValue]
-    func int(_ k: String) -> Int64 { if case .int(let v)? = values[k] { return v }; return 0 }
-    func optInt(_ k: String) -> Int64? { if case .int(let v)? = values[k] { return v }; return nil }
-    func text(_ k: String) -> String { if case .text(let v)? = values[k] { return v }; return "" }
-    func optText(_ k: String) -> String? { if case .text(let v)? = values[k] { return v }; return nil }
+    let values: [SQLValue]
+    /// Where each column is. Every row of one result shares it: a dictionary per row made up most of the cost of a long list.
+    let columns: [String: Int]
+    private func value(_ k: String) -> SQLValue? { columns[k].map { values[$0] } }
+    func int(_ k: String) -> Int64 { if case .int(let v)? = value(k) { return v }; return 0 }
+    func optInt(_ k: String) -> Int64? { if case .int(let v)? = value(k) { return v }; return nil }
+    func text(_ k: String) -> String { if case .text(let v)? = value(k) { return v }; return "" }
+    func optText(_ k: String) -> String? { if case .text(let v)? = value(k) { return v }; return nil }
     func bool(_ k: String) -> Bool { int(k) != 0 }
     func day(_ k: String) -> Day { Day(Int(int(k))) }
     func optDay(_ k: String) -> Day? { optInt(k).map { Day(Int($0)) } }
@@ -128,20 +131,21 @@ final class Database {
         defer { sqlite3_reset(stmt) }
         var rows: [Row] = []
         let count = sqlite3_column_count(stmt)
-        let names = (0..<count).map { String(cString: sqlite3_column_name(stmt, $0)) }
+        let columns = Dictionary((0..<count).map { (String(cString: sqlite3_column_name(stmt, $0)), Int($0)) }, uniquingKeysWith: { _, last in last })
         while true {
             let rc = sqlite3_step(stmt)
             if rc == SQLITE_DONE { break }
             guard rc == SQLITE_ROW else { throw fail(rc) }
-            var values: [String: SQLValue] = [:]
+            var values: [SQLValue] = []
+            values.reserveCapacity(Int(count))
             for c in 0..<count {
                 switch sqlite3_column_type(stmt, c) {
-                case SQLITE_INTEGER: values[names[Int(c)]] = .int(sqlite3_column_int64(stmt, c))
-                case SQLITE_NULL: values[names[Int(c)]] = .null
-                default: values[names[Int(c)]] = .text(String(cString: sqlite3_column_text(stmt, c)))
+                case SQLITE_INTEGER: values.append(.int(sqlite3_column_int64(stmt, c)))
+                case SQLITE_NULL: values.append(.null)
+                default: values.append(.text(String(cString: sqlite3_column_text(stmt, c))))
                 }
             }
-            rows.append(Row(values: values))
+            rows.append(Row(values: values, columns: columns))
         }
         return rows
     }
@@ -149,7 +153,7 @@ final class Database {
     func one(_ sql: String, _ binds: [SQLValue] = []) throws -> Row? { try query(sql, binds).first }
 
     func scalar(_ sql: String, _ binds: [SQLValue] = []) throws -> Int64 {
-        guard let row = try one(sql, binds), let v = row.values.values.first, case .int(let n) = v else { return 0 }
+        guard let row = try one(sql, binds), let v = row.values.first, case .int(let n) = v else { return 0 }
         return n
     }
 

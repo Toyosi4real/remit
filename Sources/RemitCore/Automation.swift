@@ -9,7 +9,7 @@ extension Ledger {
         let lines = try JSONDecoder().decode([LineInput].self, from: Data(r.text("lines").utf8))
         let discount = Discount.make(kind: r.text("discount_kind"), value: r.int("discount_value"))
         var stopped: String?
-        if !r.bool("active"), let last = try db.one("SELECT action, summary FROM audit_log WHERE entity = 'schedule' AND entity_id = ? ORDER BY id DESC LIMIT 1", [r.values["id"]!]),
+        if !r.bool("active"), let last = try db.one("SELECT action, summary FROM audit_log WHERE entity = 'schedule' AND entity_id = ? ORDER BY id DESC LIMIT 1", [.int(r.int("id"))]),
            last.text("action") == "schedule.paused" {
             stopped = last.text("summary").replacingOccurrences(of: "Paused: ", with: "")
         }

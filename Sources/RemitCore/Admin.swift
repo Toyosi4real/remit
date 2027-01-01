@@ -96,7 +96,7 @@ extension Ledger {
     /// something that no longer exists. Slow on a very large file, harmless on any.
     public func integrityCheck() throws -> IntegrityReport {
         try locked {
-            var problems = try db.query("PRAGMA integrity_check(20)").compactMap { $0.values.values.first }.compactMap { value -> String? in
+            var problems = try db.query("PRAGMA integrity_check(20)").compactMap { $0.values.first }.compactMap { value -> String? in
                 if case .text(let line) = value, line != "ok" { return line }
                 return nil
             }
