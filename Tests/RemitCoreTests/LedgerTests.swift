@@ -77,6 +77,25 @@ import Testing
         #expect(failure { _ = try w.ledger.recordPayment(inv.id, .init(amount: 1, reference: String(repeating: "a", count: 201))) }?.message.contains("reference") == true)
     }
 
+    @Test func everyInvoiceIsListedUnderExactlyOneState() throws {
+        let w = try World("2026-03-14")
+        let c = try w.customer()
+        _ = try w.draft(c)
+        try w.issued(c, due: "2026-03-20")
+        try w.issued(c, issue: "2026-03-01", due: "2026-03-13")
+        try w.issued(c, issue: "2026-03-01", due: "2026-03-14")                // due today is not overdue
+        let part = try w.issued(c, due: "2026-03-20"), paid = try w.issued(c), gone = try w.issued(c), seen = try w.issued(c, due: "2026-03-20")
+        try w.ledger.recordPayment(part.id, .init(amount: 1))
+        try w.ledger.recordPayment(paid.id, .init(amount: paid.total))
+        try w.ledger.voidInvoice(gone.id)
+        _ = try w.ledger.publicInvoice(token: seen.token, opened: true)
+        let all = try w.ledger.invoices()
+        for (state, count) in ["draft": 1, "sent": 2, "viewed": 1, "partial": 1, "overdue": 1, "paid": 1, "void": 1] {
+            #expect(try w.ledger.invoices(state: state) == all.filter { $0.state == state } && w.ledger.invoices(state: state).count == count, "\(state)")
+        }
+        #expect(try w.ledger.invoices(state: "unpaid").count == 5 && w.ledger.invoices(state: "all") == all && w.ledger.invoices(state: "nonsense").isEmpty)
+    }
+
     @Test func removingDeletesOrArchives() throws {
         let w = try World()
         let fresh = try w.customer("Fresh Co")

@@ -88,6 +88,12 @@ extension Ledger {
             let today = self.today
             var clause = " WHERE 1 = 1"
             var binds: [SQLValue] = []
+            // The stored status narrows it down by index; what "viewed" or "overdue" adds to that is worked out below.
+            if let state, !state.isEmpty, state != "all" {
+                clause += " AND i.status = ?"
+                binds.append(.text(["draft", "paid", "void"].contains(state) ? state : "open"))
+                if state == "overdue" { clause += " AND i.due_day < ?"; binds.append(.of(today)) }
+            }
             if let customerId { clause += " AND i.customer_id = ?"; binds.append(.int(customerId)) }
             var all = try db.query(Ledger.invoiceSelect + clause + " ORDER BY i.issue_day DESC, i.id DESC", binds)
                 .map { invoice(from: $0, today: today) }
