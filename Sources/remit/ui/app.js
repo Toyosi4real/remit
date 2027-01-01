@@ -180,6 +180,12 @@ const rowTo = href => ({ class: 'link', onclick: e => { if (!e.target.closest('a
 /** The button inside a row that opens its details. The whole row answers a mouse; this is what the keyboard and a screen reader use. */
 const rowButton = (text, open) => h('button', { class: 'row-btn', type: 'button', 'aria-haspopup': 'dialog', onclick: e => { e.stopPropagation(); open(); } }, text);
 
+/** Notes the filters of a list in the address without opening a new page, so Back, a reload and a copied link all keep them. */
+function keepInAddress(page, filters) {
+  const q = new URLSearchParams(Object.entries(filters).filter(([, v]) => v));
+  history.replaceState(history.state, '', page + (String(q) ? '?' + q : ''));
+}
+
 /** Draws a row of tabs: [key, label, count]. One of them takes the Tab key and the arrows move between them. Choosing one redraws
  *  the row, so focus is put back on it. */
 function drawTabs(host, items, current, choose) {
@@ -374,14 +380,15 @@ async function overview() {
 async function invoiceList(params) {
   const all = await get('/invoices');
   let tab = params.get('state') || 'all';
-  let q = '';
+  let q = (params.get('q') || '').toLowerCase();
+  const remember = () => keepInAddress('#/invoices', { state: tab === 'all' ? '' : tab, q });
   const tabs = [['all', 'All'], ['draft', 'Drafts'], ['unpaid', 'Unpaid'], ['overdue', 'Overdue'], ['paid', 'Paid'], ['void', 'Void']];
   const matches = (i, t) => t === 'all' || (t === 'unpaid' ? i.status === 'open' : i.state === t);
   const body = h('div', { class: 'card table-wrap' });
   const tabBar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Invoices by status' });
   function draw() {
     drawTabs(tabBar, tabs.map(([k, label]) => [k, label, all.filter(i => matches(i, k)).length]), tab,
-      k => { tab = k; history.replaceState(history.state, '', k === 'all' ? '#/invoices' : '#/invoices?state=' + k); draw(); });
+      k => { tab = k; remember(); draw(); });
     const rows = all.filter(i => matches(i, tab) && (!q || (i.number || 'draft').toLowerCase().includes(q) || i.customerName.toLowerCase().includes(q) || i.poNumber.toLowerCase().includes(q)));
     fill(body, rows.length ? h('table', { class: 'table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Customer'), h('th', { class: 'hide-sm' }, 'Issued'), h('th', {}, 'Due'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Total'), h('th', { class: 'num hide-sm' }, 'Balance'))),
@@ -396,7 +403,7 @@ async function invoiceList(params) {
     head('Invoices', `${plural(all.length, 'invoice')}`, [
       h('button', { class: 'btn', onclick: invoicesDialog }, icon('down'), 'Export CSV'),
       h('a', { class: 'btn primary', href: '#/invoices/new' }, icon('plus'), 'New invoice')]),
-    h('div', { class: 'toolbar' }, tabBar, h('input', { type: 'search', placeholder: 'Search number, customer or PO', 'aria-label': 'Search invoices', oninput: e => { q = e.target.value.trim().toLowerCase(); draw(); } })),
+    h('div', { class: 'toolbar' }, tabBar, h('input', { type: 'search', placeholder: 'Search number, customer or PO', 'aria-label': 'Search invoices', value: q, oninput: e => { q = e.target.value.trim().toLowerCase(); remember(); draw(); } })),
     body]);
   draw();
 }
@@ -723,9 +730,10 @@ function lateChip(n) {
   if (n <= 0) return h('span', { class: 'pill good plain' }, n === 0 ? 'On time' : `${-n}d early`);
   return h('span', { class: 'pill plain ' + (n > 14 ? 'bad' : 'warn') }, `${n}d late`);
 }
-async function customerList() {
+async function customerList(params) {
   const all = await get('/customers?archived=1');
-  let showArchived = false, q = '';
+  let showArchived = params.get('archived') === '1', q = (params.get('q') || '').toLowerCase();
+  const remember = () => keepInAddress('#/customers', { archived: showArchived ? '1' : '', q });
   const body = h('div', { class: 'card table-wrap' });
   function draw() {
     const rows = all.filter(c => (showArchived || !c.customer.archived) && (!q || (c.customer.name + ' ' + c.customer.email).toLowerCase().includes(q)));
@@ -739,7 +747,7 @@ async function customerList() {
   }
   shell('customers', [
     head('Customers', plural(all.filter(c => !c.customer.archived).length, 'customer'), [h('button', { class: 'btn primary', onclick: () => customerDialog(null, c => location.hash = '#/customers/' + c.id) }, icon('plus'), 'New customer')]),
-    all.length ? h('div', { class: 'toolbar' }, h('input', { type: 'search', placeholder: 'Search name or email', 'aria-label': 'Search customers', oninput: e => { q = e.target.value.trim().toLowerCase(); draw(); } }), all.some(c => c.customer.archived) ? h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: e => { showArchived = e.target.checked; draw(); } }), 'Show archived') : null) : null,
+    all.length ? h('div', { class: 'toolbar' }, h('input', { type: 'search', placeholder: 'Search name or email', 'aria-label': 'Search customers', value: q, oninput: e => { q = e.target.value.trim().toLowerCase(); remember(); draw(); } }), all.some(c => c.customer.archived) ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: showArchived, onchange: e => { showArchived = e.target.checked; remember(); draw(); } }), 'Show archived') : null) : null,
     body]);
   draw();
 }
@@ -1406,7 +1414,7 @@ async function route() {
     else if (a === 'invoices' && b === 'new') await invoiceEditor(null, params);
     else if (a === 'invoices' && c === 'edit') await invoiceEditor(Number(b), params);
     else if (a === 'invoices') await invoiceDetail(Number(b));
-    else if (a === 'customers' && !b) await customerList();
+    else if (a === 'customers' && !b) await customerList(params);
     else if (a === 'customers') await customerDetail(Number(b));
     else if (a === 'recurring') await recurring();
     else if (a === 'bank') await bank(params);
