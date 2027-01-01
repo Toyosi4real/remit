@@ -269,8 +269,10 @@ extension Ledger {
         return out
     }
 
-    public func exportInvoicesCSV() throws -> String {
-        let all = try invoices()
+    /// Every issued invoice dated between two days, both included, newest first.
+    public func exportInvoicesCSV(from: Day? = nil, to: Day? = nil) throws -> String {
+        if let from, let to, from > to { throw RemitError.invalid("the first day is after the last") }
+        let all = try invoices().filter { (from ?? $0.issueDay) <= $0.issueDay && $0.issueDay <= (to ?? $0.issueDay) }
         var out = "number,customer,status,currency,issued,due,subtotal,discount,tax,total,paid,balance,po number\n"
         for i in all where i.status != "draft" {
             let m = { (v: Int64) in Money.plain(v, currency: i.currency) }

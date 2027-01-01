@@ -545,6 +545,17 @@ import Testing
         #expect(csv.text == "rate,currency,billed before tax,tax,invoices\n20%,USD,9.99,2.00,1\nTotal,USD,9.99,2.00,\n")
     }
 
+    @Test func invoicesExportCoversARangeOfDays() throws {
+        let w = try World("2026-06-30")
+        let c = try w.customer()
+        for date in ["2026-04-30", "2026-05-01", "2026-05-31", "2026-06-01"] { try w.issued(c, issue: date) }
+        let numbers = { (csv: String) in csv.split(separator: "\n").dropFirst().map { $0.prefix(8) } }
+        #expect(numbers(try w.ledger.exportInvoicesCSV(from: day("2026-05-01"), to: day("2026-05-31"))) == ["INV-0003", "INV-0002"])
+        #expect(numbers(try w.ledger.exportInvoicesCSV(from: day("2026-06-01"))) == ["INV-0004"])
+        #expect(numbers(try w.ledger.exportInvoicesCSV()).count == 4)
+        #expect(failure { _ = try w.ledger.exportInvoicesCSV(from: day("2026-06-01"), to: day("2026-05-01")) }?.kind == .invalid)
+    }
+
     @Test func paymentsExportCoversARangeOfDays() throws {
         let w = try World("2026-06-15")
         let inv = try w.issued(try w.customer(), 10_000, issue: "2026-04-30", due: "2026-05-14")

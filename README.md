@@ -105,7 +105,7 @@ The console is a client of the same JSON API you can call yourself.
 | `GET POST /api/reminders`, `PUT DELETE /api/reminders/:id`, `POST /api/reminders/preview` | Reminder rules, the outbox, and a message as a customer would read it |
 | `POST /api/bank/import`, `GET /api/bank`, `POST /api/bank/:id/apply` `link` `ignore` `restore`, `GET /api/bank/payers`, `GET /api/bank/statements`, `DELETE /api/bank/statements/:id` | Bank statements and learned payers; deleting a statement undoes its import; `link` joins a deposit to a payment already entered by hand |
 | `GET /api/reports/aging` `cash` `forecast` `tax` | Reports; `tax` takes `from` and `to`, which are invoice dates |
-| `GET /api/export/invoices.csv` `payments.csv` `aging.csv` `tax.csv` `audit.csv` | CSV for a spreadsheet; payments and tax take `from` and `to`, the audit log takes the same filters as below |
+| `GET /api/export/invoices.csv` `payments.csv` `aging.csv` `tax.csv` `audit.csv` | CSV for a spreadsheet; invoices, payments and tax take `from` and `to`, the audit log takes the same filters as below |
 | `GET /api/admin` | Database size, row counts and schema version, the last automatic run, backups, reminder rules and security status |
 | `GET POST /api/admin/backups`, `GET DELETE /api/admin/backups/:name` | List backups, take one now, download or delete one |
 | `POST /api/admin/integrity` | Ask SQLite to verify the whole file |

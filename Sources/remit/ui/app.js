@@ -368,7 +368,7 @@ async function invoiceList(params) {
   }
   shell('invoices', [
     head('Invoices', `${plural(all.length, 'invoice')}`, [
-      h('button', { class: 'btn', onclick: exportCsv }, icon('down'), 'Export CSV'),
+      h('button', { class: 'btn', onclick: invoicesDialog }, icon('down'), 'Export CSV'),
       h('a', { class: 'btn primary', href: '#/invoices/new' }, icon('plus'), 'New invoice')]),
     h('div', { class: 'toolbar' }, tabBar, h('input', { type: 'search', placeholder: 'Search number, customer or PO', 'aria-label': 'Search invoices', oninput: e => { q = e.target.value.trim().toLowerCase(); draw(); } })),
     body]);
@@ -398,7 +398,6 @@ async function downloadFile(path, name) {
     saveAs(await res.blob(), name);
   });
 }
-const exportCsv = () => download('/export/invoices.csv', 'invoices.csv');
 function sheet(d) {
   const i = d.invoice, cur = i.currency, p = d.parties;
   const tone = { paid: 'good', overdue: 'bad', partial: 'warn', draft: '', void: '' }[i.state] ?? 'info';
@@ -1002,19 +1001,21 @@ function periods(today) {
   return [['This month', [month(y, m)[0], today]], ['Last month', month(y, m - 1)], ['Last quarter', [month(y, quarter - 3)[0], month(y, quarter - 1)[1]]],
     ['This year', [`${y}-01-01`, today]], ['Last year', [`${y - 1}-01-01`, `${y - 1}-12-31`]], ['Everything', ['', '']]];
 }
-function paymentsDialog() {
+const paymentsDialog = () => exportDialog('payments', 'Every payment received between two days, both included.', 'No payments were received in that period');
+const invoicesDialog = () => exportDialog('invoices', 'Every issued invoice dated between two days, both included.', 'No invoices are dated in that period');
+function exportDialog(kind, hint, none) {
   const from = h('input', { type: 'date' }), to = h('input', { type: 'date' });
   const set = ([a, b]) => { from.value = a; to.value = b; };
   const all = periods(state.meta.today);
   set(all[1][1]);
-  dialog({ title: 'Export payments', submit: 'Download CSV', hint: 'Every payment received between two days, both included.',
+  dialog({ title: 'Export ' + kind, submit: 'Download CSV', hint,
     body: [h('div', { class: 'chips' }, all.map(([label, range]) => h('button', { class: 'chip words', type: 'button', onclick: () => set(range) }, label))),
       h('div', { class: 'row' }, field('From', from, 'empty for the first'), field('To', to, 'empty for the latest'))],
     onSubmit: async () => {
       const q = new URLSearchParams(); if (from.value) q.set('from', from.value); if (to.value) q.set('to', to.value);
-      const csv = await get('/export/payments.csv?' + q);
-      if (csv.trim().split('\n').length < 2) throw new Error('No payments were received in that period');
-      saveCsv(csv, `payments-${from.value || 'first'}-to-${to.value || state.meta.today}.csv`);
+      const csv = await get(`/export/${kind}.csv?` + q);
+      if (csv.trim().split('\n').length < 2) throw new Error(none);
+      saveCsv(csv, `${kind}-${from.value || 'first'}-to-${to.value || state.meta.today}.csv`);
     } });
 }
 /** Tax by rate for a period the reader picks. It starts on the last full quarter, which is what most returns cover. */
