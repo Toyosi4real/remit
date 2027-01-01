@@ -601,6 +601,12 @@ import Testing
         #expect(plan.contains { $0.text("detail").contains("payments_amount (amount=? AND day>? AND day<?)") })
     }
 
+    @Test func lineBreaksOfEveryKindStayInsideTheirCell() {
+        for text in ["1 Yard\nLeeds", "1 Yard\r\nLeeds", "1 Yard\rLeeds"] {
+            #expect(CSV.parse("a,b\n" + CSV.field(text) + ",x\n") == [["a", "b"], [text, "x"]])
+        }
+    }
+
     @Test func paymentsExportCoversARangeOfDays() throws {
         let w = try World("2026-06-15")
         let inv = try w.issued(try w.customer(), 10_000, issue: "2026-04-30", due: "2026-05-14")
