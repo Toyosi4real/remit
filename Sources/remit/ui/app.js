@@ -394,16 +394,22 @@ async function invoiceList(params) {
   const matches = (i, t) => t === 'all' || (t === 'unpaid' ? i.status === 'open' : i.state === t);
   const body = h('div', { class: 'card table-wrap' });
   const tabBar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Invoices by status' });
+  const PAGE = 200;
+  let shown = PAGE, typing;
+  const filter = () => { shown = PAGE; remember(); draw(); };
   function draw() {
     drawTabs(tabBar, tabs.map(([k, label]) => [k, label, all.filter(i => matches(i, k)).length]), tab,
-      k => { tab = k; remember(); draw(); });
+      k => { tab = k; filter(); });
     const rows = all.filter(i => matches(i, tab) && (!q || (i.number || 'draft').toLowerCase().includes(q) || i.customerName.toLowerCase().includes(q) || i.poNumber.toLowerCase().includes(q)));
-    fill(body, rows.length ? h('table', { class: 'table' },
+    fill(body, rows.length ? [h('table', { class: 'table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Customer'), h('th', { class: 'hide-sm' }, 'Issued'), h('th', {}, 'Due'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Total'), h('th', { class: 'num hide-sm' }, 'Balance'))),
-      h('tbody', {}, rows.map(i => h('tr', rowTo('#/invoices/' + i.id),
+      h('tbody', {}, rows.slice(0, shown).map(i => h('tr', rowTo('#/invoices/' + i.id),
         h('td', { class: 'strong' }, h('a', { href: '#/invoices/' + i.id }, i.number || 'Draft')), h('td', {}, i.customerName), h('td', { class: 'muted hide-sm' }, day(i.issueDay)),
         h('td', {}, day(i.dueDay), i.status === 'open' ? h('div', { class: 'small ' + (i.state === 'overdue' ? 'error-text' : 'muted') }, relative(i.dueDay)) : null),
-        h('td', {}, pill(i.state)), h('td', { class: 'num strong' }, money(i.total, i.currency)), h('td', { class: 'num hide-sm' }, i.status === 'open' ? money(i.balance, i.currency) : '–')))))
+        h('td', {}, pill(i.state)), h('td', { class: 'num strong' }, money(i.total, i.currency)), h('td', { class: 'num hide-sm' }, i.status === 'open' ? money(i.balance, i.currency) : '–'))))),
+      rows.length > shown ? h('div', { class: 'more' }, h('span', { class: 'muted' }, `${shown.toLocaleString()} of ${rows.length.toLocaleString()} shown`), h('button', { class: 'btn', onclick: () => {
+        const next = shown; shown += PAGE * 2; draw(); body.querySelectorAll('tbody a')[next]?.focus({ preventScroll: true });
+      } }, 'Show more')) : null]
       : h('div', { class: 'empty' }, h('b', {}, all.length ? 'No invoices match' : 'No invoices yet'), all.length ? 'Try another filter or search.' : 'Create your first invoice to start getting paid.',
         all.length ? null : h('div', {}, h('a', { class: 'btn primary', href: '#/invoices/new' }, 'New invoice'))));
   }
@@ -411,7 +417,7 @@ async function invoiceList(params) {
     head('Invoices', `${plural(all.length, 'invoice')}`, [
       h('button', { class: 'btn', onclick: invoicesDialog }, icon('down'), 'Export CSV'),
       h('a', { class: 'btn primary', href: '#/invoices/new' }, icon('plus'), 'New invoice')]),
-    h('div', { class: 'toolbar' }, tabBar, h('input', { type: 'search', placeholder: 'Search number, customer or PO', 'aria-label': 'Search invoices', value: q, oninput: e => { q = e.target.value.trim().toLowerCase(); remember(); draw(); } })),
+    h('div', { class: 'toolbar' }, tabBar, h('input', { type: 'search', placeholder: 'Search number, customer or PO', 'aria-label': 'Search invoices', value: q, oninput: e => { q = e.target.value.trim().toLowerCase(); clearTimeout(typing); typing = setTimeout(filter, all.length > 2000 ? 150 : 0); } })),
     body]);
   draw();
 }

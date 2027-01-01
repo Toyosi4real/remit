@@ -298,6 +298,7 @@ dialog footer .error-text { margin-right: auto; }
 .icon-btn { display: inline-grid; vertical-align: middle; }
 .kv dd { white-space: pre-line; }
 .row { align-items: end; }
+.more { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 14px; border-top: 1px solid var(--line); }
 .row-btn { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; }
 
