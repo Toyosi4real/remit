@@ -426,7 +426,6 @@ function sheet(d) {
 async function invoiceDetail(id) {
   const d = await get('/invoices/' + id);
   const i = d.invoice, cur = i.currency;
-  const reload = () => invoiceDetail(id);
   const post = (path, body, done) => act(() => api('POST', `/invoices/${id}/${path}`, body), done).then(r => { if (r) reload(); });
   const duplicate = async () => { const r = await act(() => api('POST', `/invoices/${id}/duplicate`), 'Draft copy created'); if (r) location.hash = '#/invoices/' + r.invoice.id; };
   const buttons = [];
@@ -725,7 +724,6 @@ async function customerList() {
 async function customerDetail(id) {
   const p = await get('/customers/' + id);
   const c = p.summary.customer, cur = c.currency;
-  const reload = () => customerDetail(id);
   shell('customers', [
     head(c.name, c.email || 'No email address: invoices and reminders cannot be emailed', [
       c.archived ? h('button', { class: 'btn', onclick: async () => { if (await act(() => api('POST', `/customers/${id}/restore`), 'Customer restored')) reload(); } }, 'Restore')
@@ -754,7 +752,6 @@ async function customerDetail(id) {
 const INTERVALS = { weekly: 'Every week', monthly: 'Every month', quarterly: 'Every quarter', yearly: 'Every year' };
 async function recurring() {
   const [list, customers, settings] = await Promise.all([get('/schedules'), loadCustomers(), get('/settings')]);
-  const reload = () => recurring();
   function edit(s) {
     if (s && !customers.some(c => c.id === s.customerId)) { toast(`${s.customerName} is archived. Restore the customer to edit this schedule.`, true); return; }
     if (!customers.length) { toast('Add a customer first', true); return; }
@@ -829,11 +826,11 @@ async function statementText(file) {
   try { return as('utf-8', true); } catch { return as('windows-1252'); }
 }
 
-async function bank() {
+async function bank(params) {
   const [lines, payers, statements, customers, base] = await Promise.all([get('/bank'), get('/bank/payers'), get('/bank/statements'), get('/customers?archived=1'), get('/settings').then(s => s.currency)]);
   state.bankCount = lines.filter(l => l.state === 'unmatched' || l.state === 'partial').length;
-  let tab = 'review';
-  const reload = () => bank();
+  // Kept in the address, so matching or restoring a deposit comes back to the same list.
+  let tab = params.get('tab') || 'review';
   const order = h('select', { 'aria-label': 'Date format' }, [['auto', 'Dates: detect'], ['dmy', 'Dates: day first'], ['mdy', 'Dates: month first']].map(([v, l]) => h('option', { value: v }, l)));
   // A statement rarely names its currency, and 500.00 from a euro account must not pay a 500.00 dollar invoice.
   const currencies = [...new Set([base, ...customers.map(c => c.customer.currency)])];
@@ -845,8 +842,8 @@ async function bank() {
     fileInput.value = '';
     if (!r) return;
     toast(`${plural(r.added, 'deposit')} added, ${r.autoMatched} matched automatically` + (r.duplicates ? `, ${r.duplicates} already imported` : ''));
+    await reload();
     if (r.errors && r.errors.length) dialog({ title: 'Some rows were skipped', body: h('pre', { class: 'msg' }, r.errors.join('\n')) });
-    reload();
   }
   const drop = h('div', { class: 'drop', ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
     ondrop: e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); } },
@@ -886,7 +883,7 @@ async function bank() {
   }
   function draw() {
     fill(tabBar, [['review', 'To review'], ['matched', 'Matched'], ['ignored', 'Ignored'], ['statements', 'Statements'], ['payers', 'Learned payers']].map(([k, label]) =>
-      h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; draw(); } }, label, h('span', {}, k === 'payers' ? payers.length : k === 'statements' ? statements.length : lines.filter(l => inTab(l, k)).length))));
+      h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; history.replaceState(history.state, '', k === 'review' ? '#/bank' : '#/bank?tab=' + k); draw(); } }, label, h('span', {}, k === 'payers' ? payers.length : k === 'statements' ? statements.length : lines.filter(l => inTab(l, k)).length))));
     if (tab === 'statements') {
       fill(body, statements.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
         h('thead', {}, h('tr', {}, h('th', {}, 'File'), h('th', { class: 'hide-sm' }, 'Imported'), h('th', { class: 'num' }, 'Deposits'), h('th', { class: 'num' }, 'Matched'), h('th', {}))),
@@ -934,7 +931,6 @@ async function bank() {
 // ---------- reminders ----------
 async function reminders() {
   const data = await get('/reminders');
-  const reload = () => reminders();
   const when = n => n === 0 ? ['On the due date', ''] : n < 0 ? [`${plural(-n, 'day')} before`, 'it is due'] : [`${plural(n, 'day')} after`, 'the due date'];
   function edit(r) {
     const offset = h('input', { type: 'number', min: '-60', max: '365', value: r ? r.offsetDays : 14 });
@@ -1094,7 +1090,7 @@ async function settings() {
       const tax = parseDecimal(f.defaultTax.value || '0', 2);
       if (tax == null) { error.textContent = 'Default tax must be a percentage, like 20'; return; }
       // Read again first, so the business profile saved from the Admin page is carried through, not overwritten.
-      try { await api('PUT', '/settings', { ...(await get('/settings')), timezone: f.timezone.value.trim(), defaultTaxBp: tax, baseUrl: f.baseUrl.value, sendReceipts: f.sendReceipts.checked, remindFromHour: Number(f.remindFromHour.value), dailyBackupsKept: Number(f.dailyBackupsKept.value) }); toast('Settings saved'); settings(); }
+      try { await api('PUT', '/settings', { ...(await get('/settings')), timezone: f.timezone.value.trim(), defaultTaxBp: tax, baseUrl: f.baseUrl.value, sendReceipts: f.sendReceipts.checked, remindFromHour: Number(f.remindFromHour.value), dailyBackupsKept: Number(f.dailyBackupsKept.value) }); toast('Settings saved'); reload(); }
       catch (err) { if (err.status !== 401) error.textContent = err.message; }
     } }, h('datalist', { id: 'zones' }, ['UTC', ...(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : [])].map(z => h('option', { value: z }))),
       h('div', { class: 'body stack' },
@@ -1149,7 +1145,6 @@ async function admin(tab, params) {
   if (!ADMIN_TABS.some(t => t[0] === tab)) throw new ApiError('That page does not exist', 404);
   const a = await get('/admin');
   const d = a.data, auto = a.automation;
-  const reload = () => route();
   const lastBackup = a.backups[0];
   const rulesOn = auto.rules.filter(r => r.rule.active).length;
   const body = h('div', { role: 'tabpanel' });
@@ -1363,6 +1358,8 @@ function adminSecurity(host, a) {
 
 // ---------- router ----------
 let navId = 0, navigated = false;
+/** Draws the open page again after a change. The button that was pressed is replaced too, so focus moves as it does for a new page. */
+function reload() { navigated = true; return route(); }
 async function route() {
   const mine = ++navId;
   pageLoad.abort(); pageLoad = new AbortController();
@@ -1382,7 +1379,7 @@ async function route() {
     else if (a === 'customers' && !b) await customerList();
     else if (a === 'customers') await customerDetail(Number(b));
     else if (a === 'recurring') await recurring();
-    else if (a === 'bank') await bank();
+    else if (a === 'bank') await bank(params);
     else if (a === 'reminders') await reminders();
     else if (a === 'reports') await reports();
     else if (a === 'settings') await settings();
