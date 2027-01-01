@@ -93,6 +93,7 @@ input[type=text], input[type=email], input[type=number], input[type=date], input
   width: 100%; height: 36px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); min-width: 0; }
 textarea { height: auto; padding: 9px 11px; resize: vertical; line-height: 1.5; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+:is(input, select, textarea):disabled { background: var(--sunken); border-color: var(--line); cursor: not-allowed; }
 input::placeholder, textarea::placeholder { color: var(--ink-3); }
 .row { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .stack { display: flex; flex-direction: column; gap: 14px; }
