@@ -46,4 +46,9 @@ body.public { margin: 0; background: #f1f0ec; color: #16191d; font: 14px/1.5 ui-
   body.public { background: #fff; padding: 0; }
   .sheet { border: 0; box-shadow: none; border-radius: 0; padding: 0; max-width: none; }
   .sheet footer { display: none; }
+  .sheet thead { display: table-header-group; }
+  .sheet tr, .sheet header, .sheet .parties, .sheet .sums, .sheet .notes p { break-inside: avoid; }
+  .sheet h2 { break-after: avoid; }
+  /* Colour is often left out of a print, and the status is only a tint without its outline. */
+  .sheet .pill { border: 1px solid currentColor; }
 }
