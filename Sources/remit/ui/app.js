@@ -817,7 +817,7 @@ async function statementText(file) {
 }
 
 async function bank() {
-  const [lines, payers, customers, base] = await Promise.all([get('/bank'), get('/bank/payers'), get('/customers?archived=1'), get('/settings').then(s => s.currency)]);
+  const [lines, payers, statements, customers, base] = await Promise.all([get('/bank'), get('/bank/payers'), get('/bank/statements'), get('/customers?archived=1'), get('/settings').then(s => s.currency)]);
   state.bankCount = lines.filter(l => l.state === 'unmatched' || l.state === 'partial').length;
   let tab = 'review';
   const reload = () => bank();
@@ -872,8 +872,17 @@ async function bank() {
     }).catch(e => toast(e.message, true));
   }
   function draw() {
-    fill(tabBar, [['review', 'To review'], ['matched', 'Matched'], ['ignored', 'Ignored'], ['payers', 'Learned payers']].map(([k, label]) =>
-      h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; draw(); } }, label, h('span', {}, k === 'payers' ? payers.length : lines.filter(l => inTab(l, k)).length))));
+    fill(tabBar, [['review', 'To review'], ['matched', 'Matched'], ['ignored', 'Ignored'], ['statements', 'Statements'], ['payers', 'Learned payers']].map(([k, label]) =>
+      h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; draw(); } }, label, h('span', {}, k === 'payers' ? payers.length : k === 'statements' ? statements.length : lines.filter(l => inTab(l, k)).length))));
+    if (tab === 'statements') {
+      fill(body, statements.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'File'), h('th', { class: 'hide-sm' }, 'Imported'), h('th', { class: 'num' }, 'Deposits'), h('th', { class: 'num' }, 'Matched'), h('th', {}))),
+        h('tbody', {}, statements.map(s => h('tr', {}, h('td', { class: 'strong' }, s.name), h('td', { class: 'hide-sm muted' }, stamp(s.importedAt)), h('td', { class: 'num' }, s.deposits), h('td', { class: 'num' }, s.placed),
+          h('td', { class: 'num' }, h('button', { class: 'btn sm ghost', disabled: s.placed > 0, title: s.placed ? 'Remove the payments its deposits made first' : '', 'aria-label': `Undo the import of ${s.name}`,
+            onclick: () => confirmDialog('Undo this import?', `${plural(s.deposits, 'deposit')} from ${s.name} will be removed, and the file can be imported again.`, 'Undo import', async () => { await api('DELETE', '/bank/statements/' + s.id); toast('Import undone'); reload(); }) }, 'Undo')))))))
+        : h('div', { class: 'empty' }, h('b', {}, 'No statements yet'), 'Each file you import is listed here, and can be taken back if it was the wrong one.'));
+      return;
+    }
     if (tab === 'payers') {
       fill(body, payers.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
         h('thead', {}, h('tr', {}, h('th', {}, 'On the statement'), h('th', {}, 'Is this customer'), h('th', { class: 'hide-sm' }, 'Learned'), h('th', {}))),
@@ -1079,7 +1088,7 @@ const ACTIONS = {
   'customer.created': ['Customer added', ''], 'customer.edited': ['Customer edited', ''], 'customer.archived': ['Customer archived', 'warn'], 'customer.deleted': ['Customer deleted', 'bad'], 'customer.restored': ['Customer restored', 'good'],
   'settings.changed': ['Settings changed', 'info'],
   'schedule.created': ['Schedule created', ''], 'schedule.edited': ['Schedule edited', ''], 'schedule.deleted': ['Schedule deleted', 'bad'], 'schedule.paused': ['Schedule stopped', 'bad'],
-  'bank.imported': ['Statement imported', 'info'], 'bank.ignored': ['Deposit set aside', ''], 'bank.restored': ['Deposit restored', ''],
+  'bank.imported': ['Statement imported', 'info'], 'bank.import_undone': ['Import undone', 'warn'], 'bank.ignored': ['Deposit set aside', ''], 'bank.restored': ['Deposit restored', ''],
   'payer.learned': ['Payer learned', 'good'], 'payer.forgotten': ['Payer forgotten', 'warn'],
   'backup.taken': ['Backup taken', 'good'], 'backup.deleted': ['Backup deleted', 'bad'], 'backup.restored': ['Backup restored', 'warn'],
 };

@@ -96,6 +96,16 @@ public struct ImportResult: Codable, Equatable, Sendable {
     public var errors: [String] = []
 }
 
+/// One imported file, and how many of its deposits are in the books.
+public struct Statement: Codable, Equatable, Sendable {
+    public var id: Int64
+    public var name: String
+    public var importedAt: Int64
+    public var deposits: Int64
+    /// Of those, how many have paid an invoice, in full or in part.
+    public var placed: Int64
+}
+
 public struct LearnedPayer: Codable, Equatable, Sendable {
     public var id: Int64
     /// The payer as the bank writes them, with references and bank jargon removed.
@@ -474,6 +484,33 @@ extension Ledger {
                       "Statement imported: \(result.added) deposit\(result.added == 1 ? "" : "s") added, \(result.duplicates) already imported, \(result.skippedDebits) payment\(result.skippedDebits == 1 ? "" : "s") out ignored")
             if autoMatch { result.autoMatched = try self.autoMatch() }
             return result
+        }
+    }
+
+    /// The statements that brought in deposits, newest first.
+    public func statements() throws -> [Statement] {
+        try locked {
+            try db.query("""
+                SELECT b.id, b.name, b.at, COUNT(l.id) AS deposits,
+                  COALESCE(SUM(EXISTS(SELECT 1 FROM payments p WHERE p.bank_line_id = l.id)), 0) AS placed
+                FROM bank_imports b JOIN bank_lines l ON l.import_id = b.id GROUP BY b.id ORDER BY b.id DESC LIMIT 500
+                """).map { Statement(id: $0.int("id"), name: $0.text("name"), importedAt: $0.int("at"), deposits: $0.int("deposits"), placed: $0.int("placed")) }
+        }
+    }
+
+    /// Takes back an import that was a mistake: the wrong file, currency or date order. Every deposit it added goes, and
+    /// the file can be imported again. Refused once any of them has paid an invoice, because that payment would lose its source.
+    public func removeStatement(_ id: Int64) throws {
+        try write {
+            guard let row = try db.one("SELECT name FROM bank_imports WHERE id = ?", [.int(id)]) else { throw RemitError.notFound("no statement with id \(id)") }
+            let placed = try db.scalar("SELECT COUNT(DISTINCT p.bank_line_id) FROM payments p JOIN bank_lines l ON l.id = p.bank_line_id WHERE l.import_id = ?", [.int(id)])
+            guard placed == 0 else {
+                throw RemitError.conflict("\(placed) deposit\(placed == 1 ? "" : "s") from this statement \(placed == 1 ? "has" : "have") paid invoices; remove those payments first")
+            }
+            try db.run("DELETE FROM bank_lines WHERE import_id = ?", [.int(id)])
+            let gone = db.changes
+            try db.run("DELETE FROM bank_imports WHERE id = ?", [.int(id)])
+            try audit("bank.import_undone", id: id, label: row.text("name"), "Import undone: \(gone) deposit\(gone == 1 ? "" : "s") removed")
         }
     }
 

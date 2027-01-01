@@ -350,6 +350,23 @@ import Testing
         #expect(try w.ledger.bankLines(state: "review").map(\.remaining) == [5_200])
     }
 
+    @Test func aWrongImportCanBeTakenBack() throws {
+        let w = try World("2026-03-20")
+        let inv = try w.issued(try w.customer(), 5_000, issue: "2026-03-01")
+        let csv = "date,description,amount\n03/04/2026,SOMEONE ELSE,12.00\n03/05/2026,ACME \(inv.number!),50.00\n"
+        _ = try w.ledger.importStatement(name: "march.csv", csv: csv, dateOrder: "mdy")
+        let made = try w.ledger.statements()
+        #expect(made.map(\.name) == ["march.csv"] && made[0].deposits == 2 && made[0].placed == 1)
+        #expect(failure { try w.ledger.removeStatement(made[0].id) }?.kind == .conflict)
+        let paying = try w.ledger.bankLines(state: "matched")[0]
+        try w.ledger.deletePayment(paying.payments[0].id)
+        let api = API(ledger: w.ledger)
+        #expect(api.handle(HTTPRequest(method: "DELETE", path: "/api/bank/statements/\(made[0].id)"))?.status == 200)
+        #expect(try w.ledger.bankLines().isEmpty && w.ledger.statements().isEmpty)
+        #expect(failure { try w.ledger.removeStatement(made[0].id) }?.kind == .notFound)
+        #expect(try w.ledger.importStatement(name: "march.csv", csv: csv, dateOrder: "dmy").added == 2)
+    }
+
     @Test func aBackdatedDepositIsDatedWhenTheMoneyArrived() throws {
         let w = try World("2026-03-20")
         let inv = try w.issued(try w.customer(), 5_000, issue: "2026-03-01", due: "2026-03-10")
