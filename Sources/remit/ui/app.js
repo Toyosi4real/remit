@@ -517,7 +517,7 @@ async function invoiceDetail(id) {
               async () => { await api('POST', `/invoices/${id}/link`); toast('Link replaced'); reload(); }) }, 'Replace it'))),
         d.payments.length ? h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Payments')),
           h('div', { class: 'list', style: 'margin-top:12px' }, d.payments.map(p => h('div', {}, h('span', { class: 'grow' }, h('b', {}, money(p.amount, cur)), h('span', {}, `${day(p.day)} · ${p.method}${p.bankLineId ? ' · from the bank' : ''}`)),
-            h('button', { class: 'icon-btn', 'aria-label': 'Remove this payment', title: 'Remove this payment', onclick: () => confirmDialog('Remove this payment?', `${money(p.amount, cur)} will be owed again on ${i.number}.` + (p.bankLineId ? ' The bank deposit goes back to the review list.' : ''), 'Remove payment', async () => { await api('DELETE', '/payments/' + p.id); toast('Payment removed'); reload(); }) }, icon('trash')))))) : null,
+            h('button', { class: 'icon-btn', 'aria-label': `Remove the payment of ${money(p.amount, cur)} on ${day(p.day)}`, title: 'Remove this payment', onclick: () => confirmDialog('Remove this payment?', `${money(p.amount, cur)} will be owed again on ${i.number}.` + (p.bankLineId ? ' The bank deposit goes back to the review list.' : ''), 'Remove payment', async () => { await api('DELETE', '/payments/' + p.id); toast('Payment removed'); reload(); }) }, icon('trash')))))) : null,
         h('div', { class: 'card' }, h('div', { class: 'card-head', style: 'padding-bottom:12px' }, h('h2', {}, 'History')),
           h('div', { class: 'timeline' }, d.events.map(e => h('div', { class: EVENT_TONE[e.kind] || '' }, e.detail, h('time', {}, stamp(e.at)))))))),
   ]);
@@ -969,6 +969,7 @@ async function bank(params) {
 async function reminders() {
   const data = await get('/reminders');
   const when = n => n === 0 ? ['On the due date', ''] : n < 0 ? [`${plural(-n, 'day')} before`, 'it is due'] : [`${plural(n, 'day')} after`, 'the due date'];
+  const named = r => 'the reminder sent ' + when(r.offsetDays).filter(Boolean).join(' ').toLowerCase();
   function edit(r) {
     const offset = h('input', { type: 'number', min: '-60', max: '365', value: r ? r.offsetDays : 14 });
     const subject = h('input', { type: 'text', value: r ? r.subject : 'Invoice {{invoice.number}} is {{days_overdue}} days overdue', maxlength: '200' });
@@ -1012,8 +1013,8 @@ async function reminders() {
     h('div', { class: 'card rail', style: 'margin-bottom:16px' }, data.rules.length ? data.rules.map(r => h('div', { class: 'rule' + (r.active ? '' : ' off') },
       h('div', { class: 'when' }, when(r.offsetDays)[0], h('small', {}, when(r.offsetDays)[1])),
       h('div', { style: 'min-width:0' }, h('div', { class: 'strong' }, r.subject), h('div', { class: 'muted small', style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, r.body.replace(/\s+/g, ' '))),
-      h('div', {}, r.active ? null : h('span', { class: 'pill plain' }, 'Off'), h('button', { class: 'icon-btn', 'aria-label': 'Edit reminder', onclick: () => edit(r) }, icon('edit')),
-        h('button', { class: 'icon-btn', 'aria-label': 'Delete reminder', onclick: () => confirmDialog('Delete this reminder?', 'It will stop being sent. Messages already sent stay in the outbox.', 'Delete reminder', async () => { await api('DELETE', '/reminders/' + r.id); toast('Reminder deleted'); reload(); }) }, icon('trash')))))
+      h('div', {}, r.active ? null : h('span', { class: 'pill plain' }, 'Off'), h('button', { class: 'icon-btn', 'aria-label': 'Edit ' + named(r), onclick: () => edit(r) }, icon('edit')),
+        h('button', { class: 'icon-btn', 'aria-label': 'Delete ' + named(r), onclick: () => confirmDialog('Delete this reminder?', 'It will stop being sent. Messages already sent stay in the outbox.', 'Delete reminder', async () => { await api('DELETE', '/reminders/' + r.id); toast('Reminder deleted'); reload(); }) }, icon('trash')))))
       : h('div', { class: 'empty' }, h('b', {}, 'No reminders'), 'Late invoices will not be chased until you add one.')),
     h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Outbox'), h('span', { class: 'note' }, 'Email is simulated: messages are recorded here and nothing leaves this machine')),
       data.outbox.length ? h('div', { class: 'table-wrap', style: 'margin-top:8px' }, h('table', { class: 'table' },
