@@ -90,6 +90,14 @@ private func exchange(_ server: Server, _ parts: [String]) throws -> String {
         #expect(answer.hasPrefix("HTTP/1.1 413 ") && answer.contains("larger than 4 MB"))
     }
 
+    @Test func aClientThatAsksFirstIsToldToGoOn() throws {
+        let server = try echoServer()
+        let answer = try exchange(server, ["POST /x HTTP/1.1\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n", "hello"])
+        #expect(answer.hasPrefix("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n") && answer.hasSuffix("5:hello"))
+        // One that is going to be refused is refused instead.
+        #expect(try exchange(server, ["POST /x HTTP/1.1\r\nContent-Length: 99999999\r\nExpect: 100-continue\r\n\r\n"]).hasPrefix("HTTP/1.1 413 "))
+    }
+
     @Test func aTakenPortIsReportedAsTaken() throws {
         let server = try echoServer()
         #expect { _ = try Server(host: "127.0.0.1", port: server.port) } throws: { "\($0)".contains("port \(server.port) is already in use") }

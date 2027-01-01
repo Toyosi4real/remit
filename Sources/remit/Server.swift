@@ -117,6 +117,8 @@ final class Server: @unchecked Sendable {
             length = n
         }
         var body = Array(buffer[(end + 4)...])
+        // curl asks before sending a large body, and waits a second for an answer that used never to come.
+        if body.count < length, headers["expect"]?.lowercased() == "100-continue" { write(client, Array("HTTP/1.1 100 Continue\r\n\r\n".utf8)) }
         while body.count < length {
             let n = recv(client, &chunk, min(chunk.count, length - body.count), 0)
             if n <= 0 { return }
@@ -187,6 +189,10 @@ final class Server: @unchecked Sendable {
         }
         var bytes = Array((head + "\r\n").utf8)
         bytes.append(contentsOf: response.body)
+        write(client, bytes)
+    }
+
+    private func write(_ client: Int32, _ bytes: [UInt8]) {
         var sent = 0
         while sent < bytes.count {
             let n = bytes[sent...].withUnsafeBytes { Foundation.send(client, $0.baseAddress, $0.count, 0) }
