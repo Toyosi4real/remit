@@ -761,7 +761,7 @@ async function customerDetail(id) {
   const c = p.summary.customer, cur = c.currency;
   shell('customers', [
     head(c.name, c.email || 'No email address: invoices and reminders cannot be emailed', [
-      c.archived ? h('button', { class: 'btn', onclick: async () => { if (await act(() => api('POST', `/customers/${id}/restore`), 'Customer restored')) reload(); } }, 'Restore')
+      c.archived ? h('button', { class: 'btn', onclick: async () => { if (await act(() => api('POST', `/customers/${id}/restore`), p.schedules.some(s => !s.active) ? 'Customer restored. Recurring schedules stay paused until you switch them on.' : 'Customer restored')) reload(); } }, 'Restore')
         : h('button', { class: 'btn danger', onclick: () => confirmDialog(`Remove ${c.name}?`, 'A customer with no invoices is deleted. One with history is archived instead, so the records stay intact.', 'Remove', async () => { const r = await api('DELETE', '/customers/' + id); toast(r.result === 'deleted' ? 'Customer deleted' : 'Customer archived'); location.hash = '#/customers'; }) }, 'Remove'),
       h('button', { class: 'btn', onclick: () => customerDialog(c, reload) }, icon('edit'), 'Edit'),
       c.archived ? null : h('a', { class: 'btn primary', href: '#/invoices/new?customer=' + id }, icon('plus'), 'New invoice')], ['#/customers', 'Customers']),
@@ -779,7 +779,7 @@ async function customerDetail(id) {
       h('div', { class: 'aside' }, h('div', { class: 'card' }, h('div', { class: 'body' }, h('dl', { class: 'kv' },
         h('dt', {}, 'Currency'), h('dd', {}, cur), h('dt', {}, 'Terms'), h('dd', {}, `${c.termsDays} days`),
         h('dt', {}, 'Address'), h('dd', {}, c.address || '–'), h('dt', {}, 'Notes'), h('dd', {}, c.notes || '–'),
-        h('dt', {}, 'Recurring'), h('dd', {}, p.schedules.length ? p.schedules.map(s => s.name).join(', ') : 'None')))))),
+        h('dt', {}, 'Recurring'), h('dd', {}, p.schedules.length ? [p.schedules.map(s => h('div', {}, s.name, h('span', { class: 'muted small' }, s.active ? ` · next ${day(s.nextDay, false)}` : ' · paused'))), h('a', { href: '#/recurring', class: 'small', style: 'text-decoration:underline' }, 'Manage schedules')] : 'None')))))),
   ]);
 }
 
