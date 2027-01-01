@@ -2,7 +2,7 @@
 
 Invoicing that chases its own payments. Remit issues invoices, bills retainers on a schedule, sends reminders before and after the due date, and matches the deposits in a bank statement to the invoices they pay.
 
-It is one self-contained program written in Swift: the ledger, the HTTP server and the console are compiled into a single 1.8 MB binary with no third-party dependencies. Data lives in one SQLite file.
+It is one self-contained program written in Swift: the ledger, the HTTP server and the console are compiled into a single binary of under 3 MB with no third-party dependencies. Data lives in one SQLite file.
 
 ![Overview](docs/overview.png)
 
