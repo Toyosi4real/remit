@@ -575,6 +575,27 @@ extension Ledger {
         }
     }
 
+    /// Says that a deposit is a payment already entered by hand, so the two become one and nothing is counted twice.
+    @discardableResult
+    public func linkBankLine(_ id: Int64, toPayment paymentId: Int64) throws -> BankLine {
+        try write {
+            let line = try bankLine(id)
+            guard line.state != "ignored" else { throw RemitError.conflict("this line is ignored; restore it first") }
+            guard let payment = try payments(where: "p.id = ?", [.int(paymentId)]).first else { throw RemitError.notFound("no payment with id \(paymentId)") }
+            guard payment.bankLineId == nil else { throw RemitError.conflict("that payment already came from a bank deposit") }
+            guard payment.currency == line.currency else { throw RemitError.invalid("that payment is in \(payment.currency) but the deposit is in \(line.currency)") }
+            guard payment.amount <= line.remaining else {
+                throw RemitError.invalid("that payment is more than the \(Money.display(line.remaining, currency: line.currency)) left on this deposit")
+            }
+            try db.run("UPDATE payments SET bank_line_id = ? WHERE id = ?", [.int(id), .int(paymentId)])
+            try log(payment.invoiceId, "payment_confirmed", "Payment of \(Money.display(payment.amount, currency: payment.currency)) found on a bank statement")
+            try audit("payment.confirmed", id: payment.invoiceId, label: payment.invoiceNumber,
+                      "\(Money.display(payment.amount, currency: payment.currency)) from \(payment.customerName), entered by hand, is the deposit of \(line.day.long)",
+                      before: "entered by hand", after: "on a bank statement")
+            return try bankLine(id)
+        }
+    }
+
     @discardableResult
     public func setBankLineIgnored(_ id: Int64, _ ignored: Bool) throws -> BankLine {
         try write {

@@ -305,7 +305,7 @@ function trimMonths(months) {
 const monthLabel = key => MONTHS[Number(key.slice(5)) - 1];
 
 // ---------- overview ----------
-const EVENT_TONE = { paid: 'good', payment: 'good', issued: 'info', emailed: 'info', viewed: 'info', reminder: 'warn', voided: 'bad', email_failed: 'bad', reminder_failed: 'bad', payment_removed: 'bad', reopened: 'warn' };
+const EVENT_TONE = { paid: 'good', payment: 'good', payment_confirmed: 'good', issued: 'info', emailed: 'info', viewed: 'info', reminder: 'warn', voided: 'bad', email_failed: 'bad', reminder_failed: 'bad', payment_removed: 'bad', reopened: 'warn' };
 async function overview() {
   const o = await get(withCurrency('/overview'));
   const s = o.summary, cur = s.currency;
@@ -889,7 +889,8 @@ async function bank() {
         h('div', { class: 'amount' }, money(l.amount, l.currency)),
         l.payments.length ? h('div', { class: 'suggest' }, h('div', { class: 'allocs' }, l.payments.map(p => h('div', {}, h('a', { href: '#/invoices/' + p.invoiceId, style: 'text-decoration:underline' }, `${p.invoiceNumber} · ${p.customerName}`), h('b', {}, money(p.amount, l.currency)))))) : null,
         tab === 'review' ? h('div', { class: 'suggest' },
-          l.alreadyEntered ? h('div', { class: 'small' }, 'This may be the payment you entered by hand for ', h('a', { href: '#/invoices/' + l.alreadyEntered.invoiceId, style: 'text-decoration:underline' }, l.alreadyEntered.invoiceNumber), ` on ${day(l.alreadyEntered.day)}. Matching it as well would count the money twice.`) : null,
+          l.alreadyEntered ? h('div', { class: 'small' }, 'This may be the payment you entered by hand for ', h('a', { href: '#/invoices/' + l.alreadyEntered.invoiceId, style: 'text-decoration:underline' }, l.alreadyEntered.invoiceNumber), ` on ${day(l.alreadyEntered.day)}. Matching it as well would count the money twice. `,
+            h('button', { class: 'linkish', onclick: async () => { if (await act(() => api('POST', `/bank/${l.id}/link`, { paymentId: l.alreadyEntered.id }), 'Deposit joined to that payment')) reload(); } }, 'It is that payment')) : null,
           s ? [h('div', { class: 'top' }, h('span', { class: 'score ' + (s.score >= 90 ? 'high' : s.score >= 70 ? 'mid' : '') }, `${s.score}% match`), h('span', { class: 'reasons' }, s.reasons.join(' · '))),
             h('div', { class: 'allocs' }, s.allocations.map(a => h('div', {}, h('span', {}, `${a.number} · ${a.customerName}`, h('span', { class: 'muted' }, ` (owes ${money(a.balance, l.currency)})`)), h('b', {}, money(a.amount, l.currency)))),
               s.leftover ? h('div', { class: 'muted' }, h('span', {}, 'Left unplaced'), h('span', {}, money(s.leftover, l.currency))) : null)]
@@ -1068,7 +1069,7 @@ const ACTORS = { console: 'Console', automation: 'Automation', customer: 'Custom
 const ACTIONS = {
   'invoice.created': ['Draft created', ''], 'invoice.edited': ['Draft edited', ''], 'invoice.deleted': ['Draft deleted', 'bad'], 'invoice.sent': ['Invoice issued', 'info'],
   'invoice.viewed': ['Invoice viewed', 'info'], 'invoice.emailed': ['Invoice emailed', 'info'], 'invoice.link_replaced': ['Link replaced', 'warn'], 'invoice.voided': ['Invoice voided', 'bad'], 'invoice.paid': ['Paid in full', 'good'], 'invoice.reopened': ['Invoice reopened', 'warn'],
-  'payment.recorded': ['Payment recorded', 'good'], 'payment.removed': ['Payment removed', 'bad'],
+  'payment.recorded': ['Payment recorded', 'good'], 'payment.confirmed': ['Found at the bank', 'good'], 'payment.removed': ['Payment removed', 'bad'],
   'reminder.sent': ['Reminder sent', 'warn'], 'reminder.failed': ['Reminder failed', 'bad'], 'reminder.paused': ['Reminders paused', 'warn'], 'reminder.resumed': ['Reminders resumed', 'good'],
   'reminder.paused_all': ['All reminders paused', 'warn'], 'reminder.resumed_all': ['All reminders resumed', 'good'],
   'reminder.rule_added': ['Rule added', ''], 'reminder.rule_edited': ['Rule edited', ''], 'reminder.rule_deleted': ['Rule deleted', 'bad'],

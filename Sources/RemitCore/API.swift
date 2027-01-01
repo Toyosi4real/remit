@@ -113,6 +113,7 @@ public final class API: Sendable {
     private struct PreviewMessage: Codable { var subject: String; var body: String }
     private struct ImportInput: Codable { var name: String?; var csv: String; var currency: String?; var dateOrder: String? }
     private struct ApplyInput: Codable { var allocations: [AllocationInput] }
+    private struct LinkInput: Codable { var paymentId: Int64 }
     private struct Count: Codable { var matched: Int }
     private struct Admin: Codable {
         var data: DataStatus; var backups: [BackupFile]; var backupFolder: String?
@@ -301,6 +302,7 @@ public final class API: Sendable {
             let lid = try id(r[1])
             switch r[2] {
             case "apply": return json(try ledger.applyBankLine(lid, try decode(ApplyInput.self, req).allocations))
+            case "link": return json(try ledger.linkBankLine(lid, toPayment: try decode(LinkInput.self, req).paymentId))
             case "ignore": return json(try ledger.setBankLineIgnored(lid, true))
             case "restore": return json(try ledger.setBankLineIgnored(lid, false))
             default: throw RemitError.notFound("not found")

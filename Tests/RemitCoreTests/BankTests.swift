@@ -325,7 +325,12 @@ import Testing
         #expect(try w.reload(second).paid == 0)
         let line = try w.ledger.bankLines()[0]
         #expect(line.alreadyEntered?.invoiceId == first.id && line.suggestion?.auto == false)
-        // Two weeks later it is other money, and a deposit quoting the second invoice's number is beyond doubt.
+        #expect(failure { _ = try w.ledger.linkBankLine(line.id, toPayment: 999) }?.kind == .notFound)
+        let paymentId = line.alreadyEntered!.id
+        #expect(try w.ledger.linkBankLine(line.id, toPayment: paymentId).state == "matched")
+        #expect(try w.ledger.invoice(first.id).payments.count == 1)
+        #expect(failure { _ = try w.ledger.linkBankLine(line.id, toPayment: paymentId) }?.kind == .conflict)
+        // A deposit quoting the second invoice's number is beyond doubt.
         #expect(try w.ledger.importStatement(name: "b", csv: "date,description,amount\n2026-03-12,BACS JUNIPER COFFEE \(second.number!),620.00\n").autoMatched == 1)
         #expect(try w.reload(second).state == "paid")
     }
