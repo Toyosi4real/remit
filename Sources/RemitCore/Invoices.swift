@@ -428,6 +428,8 @@ extension Ledger {
             }
             let row = try invoiceRow(p.int("invoice_id"))
             try db.run("DELETE FROM payments WHERE id = ?", [.int(id)])
+            // If what was left of its deposit had been set aside, all of it is in question again.
+            if let line = p.optInt("bank_line_id") { try db.run("UPDATE bank_lines SET ignored = 0 WHERE id = ?", [.int(line)]) }
             try log(row.int("id"), "payment_removed", "Payment of \(Money.display(p.int("amount"), currency: row.text("currency"))) removed")
             let owed = row.text("status") == "open" ? row.int("total") - row.int("paid") : 0
             try audit("payment.removed", id: row.int("id"), label: label(row),

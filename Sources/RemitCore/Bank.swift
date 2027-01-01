@@ -600,11 +600,12 @@ extension Ledger {
     public func setBankLineIgnored(_ id: Int64, _ ignored: Bool) throws -> BankLine {
         try write {
             let line = try bankLine(id)
-            if ignored, line.allocated > 0 { throw RemitError.conflict("this deposit has payments recorded against it; remove them first") }
+            if ignored, line.remaining == 0 { throw RemitError.conflict("this deposit has payments recorded against all of it; remove them first") }
             try db.run("UPDATE bank_lines SET ignored = ? WHERE id = ?", [.of(ignored), .int(id)])
             if ignored != (line.state == "ignored") {
                 try audit(ignored ? "bank.ignored" : "bank.restored", id: id, label: Ledger.clip(line.description.isEmpty ? "Deposit" : line.description, 80),
-                          "Deposit of \(Money.display(line.amount, currency: line.currency)) on \(line.day.long) " + (ignored ? "set aside as not a customer payment" : "put back for matching"),
+                          (line.allocated > 0 ? "The \(Money.display(line.remaining, currency: line.currency)) left on a deposit" : "Deposit of \(Money.display(line.amount, currency: line.currency))")
+                            + " on \(line.day.long) " + (ignored ? "set aside as not a customer payment" : "put back for matching"),
                           before: ignored ? "to review" : "ignored", after: ignored ? "ignored" : "to review")
             }
             return try bankLine(id)

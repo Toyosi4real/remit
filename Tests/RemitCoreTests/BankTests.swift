@@ -335,6 +335,21 @@ import Testing
         #expect(try w.reload(second).state == "paid")
     }
 
+    @Test func whatACustomerOverpaidCanBeSetAside() throws {
+        let w = try World("2026-03-20")
+        let inv = try w.issued(try w.customer(), 5_000, issue: "2026-03-01")
+        _ = try w.ledger.importStatement(name: "a", csv: "date,description,amount\n2026-03-12,ACME \(inv.number!),52.00\n")
+        let id = try w.ledger.bankLines()[0].id
+        let partial = try w.ledger.applyBankLine(id, [.init(invoiceId: inv.id, amount: 5_000)])
+        #expect(partial.state == "partial" && partial.remaining == 200)
+        #expect(try w.ledger.setBankLineIgnored(id, true).state == "ignored")
+        #expect(try w.ledger.bankLines(state: "review").isEmpty && w.ledger.summary().bankToReview == 0)
+        #expect(try w.reload(inv).state == "paid")
+        // With its payment gone the whole deposit needs a decision again.
+        try w.ledger.deletePayment(partial.payments[0].id)
+        #expect(try w.ledger.bankLines(state: "review").map(\.remaining) == [5_200])
+    }
+
     @Test func aBackdatedDepositIsDatedWhenTheMoneyArrived() throws {
         let w = try World("2026-03-20")
         let inv = try w.issued(try w.customer(), 5_000, issue: "2026-03-01", due: "2026-03-10")

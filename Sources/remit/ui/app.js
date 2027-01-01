@@ -885,7 +885,7 @@ async function bank() {
     fill(body, rows.length ? rows.map(l => {
       const s = l.suggestion;
       return h('div', { class: 'bankline' },
-        h('div', {}, h('div', { class: 'desc' }, l.description || 'No description'), h('div', { class: 'muted small' }, day(l.day) + (l.state === 'partial' ? ` · ${money(l.remaining, l.currency)} still to place` : ''))),
+        h('div', {}, h('div', { class: 'desc' }, l.description || 'No description'), h('div', { class: 'muted small' }, day(l.day) + (l.state === 'partial' ? ` · ${money(l.remaining, l.currency)} still to place` : l.state === 'ignored' && l.allocated ? ` · ${money(l.remaining, l.currency)} set aside` : ''))),
         h('div', { class: 'amount' }, money(l.amount, l.currency)),
         l.payments.length ? h('div', { class: 'suggest' }, h('div', { class: 'allocs' }, l.payments.map(p => h('div', {}, h('a', { href: '#/invoices/' + p.invoiceId, style: 'text-decoration:underline' }, `${p.invoiceNumber} · ${p.customerName}`), h('b', {}, money(p.amount, l.currency)))))) : null,
         tab === 'review' ? h('div', { class: 'suggest' },
@@ -898,7 +898,7 @@ async function bank() {
           h('div', { class: 'acts' },
             s ? h('button', { class: 'btn sm primary', onclick: async () => { if (await act(() => api('POST', `/bank/${l.id}/apply`, { allocations: s.allocations.map(a => ({ invoiceId: a.invoiceId, amount: a.amount })) }), 'Deposit matched')) reload(); } }, 'Accept') : null,
             h('button', { class: 'btn sm', onclick: () => allocate(l) }, s ? 'Choose differently' : 'Choose invoices'),
-            l.allocated ? null : h('button', { class: 'btn sm ghost', onclick: async () => { if (await act(() => api('POST', `/bank/${l.id}/ignore`), 'Deposit ignored')) reload(); } }, 'Not a customer payment'))) : null,
+            h('button', { class: 'btn sm ghost', onclick: async () => { if (await act(() => api('POST', `/bank/${l.id}/ignore`), l.allocated ? 'The rest is set aside' : 'Deposit ignored')) reload(); } }, l.allocated ? 'Set the rest aside' : 'Not a customer payment'))) : null,
         tab === 'ignored' ? h('div', { style: 'grid-column:1/-1' }, h('button', { class: 'btn sm', onclick: async () => { if (await act(() => api('POST', `/bank/${l.id}/restore`), 'Deposit restored')) reload(); } }, 'Restore')) : null);
     }) : h('div', { class: 'empty' }, h('b', {}, tab === 'review' ? 'Nothing to review' : 'Nothing here'), tab === 'review' ? 'Every deposit has been matched to an invoice or set aside.' : ''));
   }
