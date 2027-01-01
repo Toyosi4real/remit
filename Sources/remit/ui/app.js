@@ -177,6 +177,9 @@ const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {
  *  reaches, what a screen reader announces, and what opens in a new tab. */
 const rowTo = href => ({ class: 'link', onclick: e => { if (!e.target.closest('a')) e.metaKey || e.ctrlKey ? window.open(href, '_blank', 'noopener') : location.hash = href; } });
 
+/** The button inside a row that opens its details. The whole row answers a mouse; this is what the keyboard and a screen reader use. */
+const rowButton = (text, open) => h('button', { class: 'row-btn', type: 'button', 'aria-haspopup': 'dialog', onclick: e => { e.stopPropagation(); open(); } }, text);
+
 /** Draws a row of tabs: [key, label, count]. One of them takes the Tab key and the arrows move between them. Choosing one redraws
  *  the row, so focus is put back on it. */
 function drawTabs(host, items, current, choose) {
@@ -1000,8 +1003,8 @@ async function reminders() {
     h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Outbox'), h('span', { class: 'note' }, 'Email is simulated: messages are recorded here and nothing leaves this machine')),
       data.outbox.length ? h('div', { class: 'table-wrap', style: 'margin-top:8px' }, h('table', { class: 'table' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Sent'), h('th', {}, 'To'), h('th', {}, 'Subject'), h('th', {}, 'Type'), h('th', {}, 'Result'))),
-        h('tbody', {}, data.outbox.map(m => h('tr', { class: 'link', tabindex: '0', onclick: () => show(m), onkeydown: e => { if (e.key === 'Enter') show(m); } },
-          h('td', { class: 'muted', style: 'white-space:nowrap' }, stamp(m.at)), h('td', {}, m.recipient || '–'), h('td', { class: 'strong' }, m.subject), h('td', { class: 'muted' }, m.kind),
+        h('tbody', {}, data.outbox.map(m => h('tr', { class: 'link', onclick: () => show(m) },
+          h('td', { class: 'muted', style: 'white-space:nowrap' }, stamp(m.at)), h('td', {}, m.recipient || '–'), h('td', { class: 'strong' }, rowButton(m.subject, () => show(m))), h('td', { class: 'muted' }, m.kind),
           h('td', {}, h('span', { class: 'pill ' + (m.status === 'sent' ? 'good' : 'bad') }, m.status === 'sent' ? 'Recorded' : 'Failed')))))))
         : h('div', { class: 'empty' }, 'No messages yet.')),
   ]);
@@ -1269,9 +1272,9 @@ async function adminAudit(host, params) {
     const filtered = Object.values(f).some(Boolean);
     fill(list, page.entries.length ? [h('div', { class: 'table-wrap' }, h('table', { class: 'table audit' },
       h('thead', {}, h('tr', {}, h('th', {}, 'When and who'), h('th', {}, 'What'), h('th', {}, 'Details'), h('th', { class: 'hide-sm' }, 'Before and after'))),
-      h('tbody', {}, page.entries.map(e => h('tr', { class: 'link', tabindex: '0', onclick: () => show(e), onkeydown: ev => { if (ev.key === 'Enter') show(e); } },
+      h('tbody', {}, page.entries.map(e => h('tr', { class: 'link', onclick: () => show(e) },
         h('td', { class: 'when' }, stamp(e.at), h('div', { class: 'muted small' }, ACTORS[e.actor] || e.actor)), h('td', {}, actionPill(e.action)),
-        h('td', { class: 'what' }, h('div', { class: 'strong' }, e.label || '–'), h('div', { class: 'muted small' }, e.summary)),
+        h('td', { class: 'what' }, h('div', { class: 'strong' }, rowButton(e.label || 'Details', () => show(e))), h('div', { class: 'muted small' }, e.summary)),
         h('td', { class: 'hide-sm diff' }, e.before || e.after ? [e.before ? h('div', { class: 'was' }, e.before) : null, e.after ? h('div', { class: 'now' }, e.after) : null] : '–'))))),
       h('div', { class: 'pager' }, h('span', {}, `${offset + 1} to ${offset + page.entries.length} of ${page.total.toLocaleString('en')}`),
         h('div', {}, h('button', { class: 'btn sm', disabled: offset === 0, onclick: () => { offset = Math.max(0, offset - limit); load(); } }, 'Newer'),
