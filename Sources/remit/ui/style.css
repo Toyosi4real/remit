@@ -279,6 +279,9 @@ dialog footer .error-text { margin-right: auto; }
   .scrim { position: fixed; inset: 0; background: rgba(10,12,14,.4); z-index: 25; }
   .main { padding: 20px 16px 56px; }
   .head h1 { font-size: 24px; }
+  .card > .card-head:has(> .note) { flex-wrap: wrap; gap: 2px 12px; }
+  .card > .card-head > .note { flex-basis: 100%; }
+  .card > .card-head > a.note { flex-basis: auto; }
   .rule { grid-template-columns: minmax(0, 1fr) auto; }
   .rule .when { grid-column: 1 / -1; }
   .hide-sm { display: none; }
