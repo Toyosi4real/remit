@@ -1447,6 +1447,7 @@ async function route() {
     if (e.status === 401 || mine !== navId) return;
     if (!state.meta) { document.getElementById('app').replaceChildren(h('div', { class: 'gate' }, h('div', { class: 'card empty' }, h('b', {}, 'Cannot reach the server'), e.message, h('div', {}, h('button', { class: 'btn', onclick: route }, 'Try again'))))); return; }
     shell('', [head(e.status === 404 ? 'Not found' : 'Something went wrong'), h('div', { class: 'card empty' }, h('b', {}, e.message), h('div', {}, h('a', { class: 'btn', href: '#/' }, 'Back to the overview')))]);
+    document.title = (e.status === 404 ? 'Not found' : 'Something went wrong') + ' · Remit';
   }
 }
 function start() { route(); }
