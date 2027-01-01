@@ -49,6 +49,19 @@ public enum HostGuard {
     }
 }
 
+/// What the log may say about a request. Whoever sends one chooses every character of it.
+public enum LogLine {
+    /// An invoice link is a secret, however its slashes are doubled, and a decoded line break would start a line of the sender's own.
+    public static func path(_ path: String) -> String {
+        path.split(separator: "/").first == "i" ? "/i/…" : clean(path)
+    }
+
+    /// Control characters become "?", so nothing can end the line or drive the terminal it is read in.
+    public static func clean(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.prefix(500).map { $0.value < 32 || (127...159).contains($0.value) || $0.value == 0x2028 || $0.value == 0x2029 ? "?" : $0 }))
+    }
+}
+
 /// Validators for the console's own files, so a reload costs a 304 and not the whole script again.
 public enum ETag {
     public static func of(_ body: Data) -> String {
@@ -198,7 +211,7 @@ public final class API: Sendable {
         } catch let e as RemitError {
             return fail(e.kind == .invalid ? 400 : e.kind == .notFound ? 404 : 409, e.message)
         } catch {
-            FileHandle.standardError.write(Data("remit: \(req.method) \(req.path) failed: \(error)\n".utf8))
+            FileHandle.standardError.write(Data("remit: \(LogLine.clean(req.method)) \(LogLine.path(req.path)) failed: \(error)\n".utf8))
             return fail(500, "something went wrong on the server")
         }
     }

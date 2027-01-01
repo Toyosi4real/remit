@@ -251,9 +251,7 @@ func run() -> Never {
             let started = DispatchTime.now().uptimeNanoseconds
             let response = respond(request)
             let ms = Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
-            // A customer's invoice link is a secret, so the log names the route and not the token.
-            let path = request.path.hasPrefix("/i/") ? "/i/…" : request.path
-            print("\(request.method) \(path) \(response.status) \(String(format: "%.1f", ms))ms")
+            print("\(LogLine.clean(request.method)) \(LogLine.path(request.path)) \(response.status) \(String(format: "%.1f", ms))ms")
             fflush(nil)
             return response
         }

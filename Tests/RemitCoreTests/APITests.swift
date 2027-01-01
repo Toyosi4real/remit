@@ -198,6 +198,14 @@ import Testing
         #expect(void(["origin": "https://billing.example", "host": "10.0.0.4:7900"], key: "0123456789abcdef") == 409)
     }
 
+    @Test func aRequestCannotWriteItsOwnLogLines() {
+        #expect(LogLine.path("/api/invoices/3") == "/api/invoices/3")
+        #expect(LogLine.path("/x\nGET /api/admin 200") == "/x?GET /api/admin 200")
+        #expect(LogLine.path("/\u{1b}[2Jcafé") == "/?[2Jcafé")
+        #expect(LogLine.path("/i/abcdefghijkmnopq") == "/i/…" && LogLine.path("//i//abcdefghijkmnopq") == "/i/…")
+        #expect(LogLine.path("/invoice.css") == "/invoice.css")
+    }
+
     @Test func unchangedFilesAreNotSentAgain() {
         let a = ETag.of(Data("body { color: red }".utf8)), b = ETag.of(Data("body { color: blue }".utf8))
         #expect(a != b && a == ETag.of(Data("body { color: red }".utf8)) && a.hasPrefix("\"") && a.hasSuffix("\""))
