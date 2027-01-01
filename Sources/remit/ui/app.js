@@ -177,6 +177,22 @@ const field = (label, input, hint) => h('label', { class: 'field' }, h('span', {
  *  reaches, what a screen reader announces, and what opens in a new tab. */
 const rowTo = href => ({ class: 'link', onclick: e => { if (!e.target.closest('a')) e.metaKey || e.ctrlKey ? window.open(href, '_blank', 'noopener') : location.hash = href; } });
 
+/** Draws a row of tabs: [key, label, count]. One of them takes the Tab key and the arrows move between them. Choosing one redraws
+ *  the row, so focus is put back on it. */
+function drawTabs(host, items, current, choose) {
+  const held = host.contains(document.activeElement);
+  fill(host, items.map(([key, label, count]) => h('button', { role: 'tab', type: 'button', 'aria-selected': String(key === current), tabindex: key === current ? '0' : '-1', onclick: () => choose(key) },
+    label, count == null ? null : h('span', {}, count))));
+  host.onkeydown = e => {
+    const all = [...host.children], at = all.indexOf(document.activeElement);
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (to == null || at < 0) return;
+    e.preventDefault();
+    all[(to + all.length) % all.length].focus();
+  };
+  if (held) host.querySelector('[aria-selected=true]')?.focus();
+}
+
 // ---------- shell ----------
 const NAV = [
   ['', 'Overview', 'home'], ['invoices', 'Invoices', 'doc'], ['customers', 'Customers', 'users'], ['recurring', 'Recurring', 'repeat'],
@@ -357,9 +373,10 @@ async function invoiceList(params) {
   const tabs = [['all', 'All'], ['draft', 'Drafts'], ['unpaid', 'Unpaid'], ['overdue', 'Overdue'], ['paid', 'Paid'], ['void', 'Void']];
   const matches = (i, t) => t === 'all' || (t === 'unpaid' ? i.status === 'open' : i.state === t);
   const body = h('div', { class: 'card table-wrap' });
-  const tabBar = h('div', { class: 'tabs', role: 'tablist' });
+  const tabBar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Invoices by status' });
   function draw() {
-    fill(tabBar, tabs.map(([k, label]) => h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; history.replaceState(history.state, '', k === 'all' ? '#/invoices' : '#/invoices?state=' + k); draw(); } }, label, h('span', {}, all.filter(i => matches(i, k)).length))));
+    drawTabs(tabBar, tabs.map(([k, label]) => [k, label, all.filter(i => matches(i, k)).length]), tab,
+      k => { tab = k; history.replaceState(history.state, '', k === 'all' ? '#/invoices' : '#/invoices?state=' + k); draw(); });
     const rows = all.filter(i => matches(i, tab) && (!q || (i.number || 'draft').toLowerCase().includes(q) || i.customerName.toLowerCase().includes(q) || i.poNumber.toLowerCase().includes(q)));
     fill(body, rows.length ? h('table', { class: 'table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Customer'), h('th', { class: 'hide-sm' }, 'Issued'), h('th', {}, 'Due'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Total'), h('th', { class: 'num hide-sm' }, 'Balance'))),
@@ -850,7 +867,7 @@ async function bank(params) {
     h('div', { class: 'grow' }, h('b', {}, 'Import a bank statement'), h('div', { class: 'muted small' }, 'Drop a CSV export here. Money in is matched to unpaid invoices; money out is ignored. Importing the same file twice adds nothing.')),
     currencies.length > 1 ? currency : null, order, fileInput, h('button', { class: 'btn primary', onclick: () => fileInput.click() }, 'Choose file'));
   const body = h('div', { class: 'card' });
-  const tabBar = h('div', { class: 'tabs', role: 'tablist' });
+  const tabBar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Deposits' });
   const inTab = (l, t) => t === 'review' ? (l.state === 'unmatched' || l.state === 'partial') : l.state === t;
   function allocate(line) {
     get('/invoices?state=unpaid').then(open => {
@@ -882,8 +899,10 @@ async function bank(params) {
     }).catch(e => { if (e.status !== LEFT && e.status !== 401) toast(e.message, true); });
   }
   function draw() {
-    fill(tabBar, [['review', 'To review'], ['matched', 'Matched'], ['ignored', 'Ignored'], ['statements', 'Statements'], ['payers', 'Learned payers']].map(([k, label]) =>
-      h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; history.replaceState(history.state, '', k === 'review' ? '#/bank' : '#/bank?tab=' + k); draw(); } }, label, h('span', {}, k === 'payers' ? payers.length : k === 'statements' ? statements.length : lines.filter(l => inTab(l, k)).length))));
+    const counts = { payers: payers.length, statements: statements.length };
+    drawTabs(tabBar, [['review', 'To review'], ['matched', 'Matched'], ['ignored', 'Ignored'], ['statements', 'Statements'], ['payers', 'Learned payers']]
+      .map(([k, label]) => [k, label, counts[k] ?? lines.filter(l => inTab(l, k)).length]), tab,
+      k => { tab = k; history.replaceState(history.state, '', k === 'review' ? '#/bank' : '#/bank?tab=' + k); draw(); });
     if (tab === 'statements') {
       fill(body, statements.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
         h('thead', {}, h('tr', {}, h('th', {}, 'File'), h('th', { class: 'hide-sm' }, 'Imported'), h('th', { class: 'num' }, 'Deposits'), h('th', { class: 'num' }, 'Matched'), h('th', {}))),
@@ -1148,6 +1167,8 @@ async function admin(tab, params) {
   const lastBackup = a.backups[0];
   const rulesOn = auto.rules.filter(r => r.rule.active).length;
   const body = h('div', { role: 'tabpanel' });
+  const tabBar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Admin sections' });
+  drawTabs(tabBar, ADMIN_TABS, tab, k => { location.hash = '#/admin' + (k ? '/' + k : ''); });
   shell('admin', [
     head('Admin', 'Who the invoices are from, a record of every change, and the state of the data behind them.'),
     h('div', { class: 'grid kpis compact' },
@@ -1159,8 +1180,7 @@ async function admin(tab, params) {
         h('div', { class: 'foot' }, auto.remindersPaused ? `Paused ${ago(auto.pausedAt, d.now).toLowerCase()}` : `${rulesOn} of ${plural(auto.rules.length, 'rule')} on`)),
       h('div', { class: 'card kpi' + (d.health.ok ? '' : ' bad') }, h('div', { class: 'label' }, 'Automatic runs'), h('div', { class: 'value' }, d.health.ok ? 'Running' : 'Stalled'),
         h('div', { class: 'foot' }, d.lastRun ? `Last ran ${ago(d.lastRun, d.now).toLowerCase()}` : 'Has not run yet'))),
-    h('div', { class: 'toolbar' }, h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Admin sections' }, ADMIN_TABS.map(([k, label]) =>
-      h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { location.hash = '#/admin' + (k ? '/' + k : ''); } }, label)))),
+    h('div', { class: 'toolbar' }, tabBar),
     body]);
   if (tab === '') await adminProfile(body);
   else if (tab === 'audit') await adminAudit(body, params);
