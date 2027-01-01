@@ -44,6 +44,7 @@ private func exchange(_ server: Server, _ parts: [String]) throws -> String {
             sent += n
         }
     }
+    shutdown(fd, Int32(SHUT_WR))
     var out = [UInt8](), chunk = [UInt8](repeating: 0, count: 4096)
     while true {
         let n = recv(fd, &chunk, chunk.count, 0)
@@ -80,6 +81,13 @@ private func exchange(_ server: Server, _ parts: [String]) throws -> String {
         #expect(try status("POST /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n") == "411")
         #expect(try status("POST /x HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n") == "413")
         #expect(try status("GET /x HTTP/1.1\r\nX-Name: " + String(repeating: "a", count: 17_000)) == "431")
+    }
+
+    @Test func aBodyThatIsTooLargeStillGetsAnAnswer() throws {
+        let server = try echoServer()
+        let size = Server.maxBody + 500_000
+        let answer = try exchange(server, ["POST /x HTTP/1.1\r\nContent-Length: \(size)\r\n\r\n", String(repeating: "a", count: size)])
+        #expect(answer.hasPrefix("HTTP/1.1 413 ") && answer.contains("larger than 4 MB"))
     }
 
     @Test func aTakenPortIsReportedAsTaken() throws {

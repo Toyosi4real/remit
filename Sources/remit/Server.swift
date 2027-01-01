@@ -96,7 +96,7 @@ final class Server: @unchecked Sendable {
             if elapsed() > Server.headerSeconds { return send(client, plain(408, "the request took too long to arrive")) }
             buffer.append(contentsOf: chunk[0..<n])
             headerEnd = Server.find([13, 10, 13, 10], in: buffer)
-            if headerEnd == nil, buffer.count > Server.maxHeader { return send(client, plain(431, "request headers are too large")) }
+            if headerEnd == nil, buffer.count > Server.maxHeader { return refuse(client, plain(431, "request headers are too large")) }
         }
         guard let end = headerEnd, let head = String(bytes: buffer[0..<end], encoding: .utf8) else {
             return send(client, plain(400, "bad request"))
@@ -109,11 +109,11 @@ final class Server: @unchecked Sendable {
             guard let colon = line.firstIndex(of: ":") else { return send(client, plain(400, "bad request")) }
             headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
-        if headers["transfer-encoding"] != nil { return send(client, plain(411, "send a Content-Length")) }
+        if headers["transfer-encoding"] != nil { return refuse(client, plain(411, "send a Content-Length")) }
         var length = 0
         if let raw = headers["content-length"] {
             guard let n = Int(raw), n >= 0 else { return send(client, plain(400, "bad Content-Length")) }
-            guard n <= Server.maxBody else { return send(client, plain(413, "the request is larger than 4 MB")) }
+            guard n <= Server.maxBody else { return refuse(client, plain(413, "the request is larger than 4 MB")) }
             length = n
         }
         var body = Array(buffer[(end + 4)...])
@@ -141,6 +141,23 @@ final class Server: @unchecked Sendable {
         var response = handler(HTTPRequest(method: String(start[0]).uppercased(), path: path, query: query, headers: headers, body: Data(body)))
         if start[0] == "HEAD" { response.headers["Content-Length"] = String(response.body.count); response.body = Data() }
         send(client, response)
+    }
+
+    /// Answers before the whole request has arrived. Closing with bytes still unread makes the system reset the connection,
+    /// and the client sees a failure in place of the answer, so what is on its way is read and dropped first, within reason.
+    private func refuse(_ client: Int32, _ response: HTTPResponse) {
+        send(client, response)
+        shutdown(client, Int32(SHUT_WR))
+        var timeout = timeval(tv_sec: 2, tv_usec: 0)
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        let started = DispatchTime.now().uptimeNanoseconds
+        var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+        var dropped = 0
+        while dropped < 64 * 1024 * 1024, DispatchTime.now().uptimeNanoseconds - started < 10_000_000_000 {
+            let n = recv(client, &chunk, chunk.count, 0)
+            if n <= 0 { return }
+            dropped += n
+        }
     }
 
     private func plain(_ status: Int, _ message: String) -> HTTPResponse {
