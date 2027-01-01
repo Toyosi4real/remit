@@ -66,6 +66,9 @@ final class Server: @unchecked Sendable {
             if client < 0 {
                 if errno == EINTR { continue }
                 if errno == EBADF || errno == EINVAL { return }
+                // Out of file descriptors or memory: the connection is still waiting, so asking again at once would only
+                // burn a processor until one of the others finishes.
+                usleep(50_000)
                 continue
             }
             slots.wait()
