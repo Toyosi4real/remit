@@ -375,6 +375,10 @@ extension Ledger {
             }
             let day = input.day ?? today
             guard day <= today.adding(days: 1) else { throw RemitError.invalid("the payment date is in the future") }
+            // A slip like 2016 for 2026 would count as ten years early and bend every forecast for this customer.
+            guard bankLineId != nil || day >= row.day("issue_day").adding(days: -366) else {
+                throw RemitError.invalid("the payment date is more than a year before the invoice was issued; check the year")
+            }
             let method = (input.method ?? "bank transfer").trimmingCharacters(in: .whitespaces)
             let reference = (input.reference ?? "").trimmingCharacters(in: .whitespaces)
             guard method.count <= 40 else { throw RemitError.invalid("the payment method can be 40 characters at most") }

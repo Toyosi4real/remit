@@ -255,6 +255,7 @@ import Testing
         #expect(failure { _ = try w.ledger.recordPayment(inv.id, .init(amount: 10_001)) }?.message.contains("more than the $100.00 still owed") == true)
         #expect(failure { _ = try w.ledger.recordPayment(inv.id, .init(amount: 0)) } != nil)
         #expect(failure { _ = try w.ledger.recordPayment(inv.id, .init(amount: 100, day: day("2026-03-13"))) }?.message.contains("future") == true)
+        #expect(failure { _ = try w.ledger.recordPayment(inv.id, .init(amount: 100, day: day("2016-03-10"))) }?.message.contains("check the year") == true)
         let part = try w.ledger.recordPayment(inv.id, .init(amount: 4_000)).invoice
         #expect(part.state == "partial" && part.balance == 6_000 && part.paid == 4_000)
         let done = try w.ledger.recordPayment(inv.id, .init(amount: 6_000, day: day("2026-03-09"))).invoice
