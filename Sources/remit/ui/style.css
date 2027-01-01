@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg: #f6f5f1; --surface: #ffffff; --raised: #ffffff; --sunken: #efeee9;
   --line: #e4e2da; --line-strong: #cfccc1;
   --ink: #16191d; --ink-2: #4a5058; --ink-3: #7b818a;
@@ -18,6 +19,7 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0e1113; --surface: #15191c; --raised: #1b2024; --sunken: #0a0c0e;
   --line: #262c31; --line-strong: #37404a;
   --ink: #eceef0; --ink-2: #b1b8c0; --ink-3: #7e8791;
