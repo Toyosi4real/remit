@@ -377,7 +377,8 @@ extension Ledger {
             guard day <= today.adding(days: 1) else { throw RemitError.invalid("the payment date is in the future") }
             let method = (input.method ?? "bank transfer").trimmingCharacters(in: .whitespaces)
             let reference = (input.reference ?? "").trimmingCharacters(in: .whitespaces)
-            guard method.count <= 40, reference.count <= 200 else { throw RemitError.invalid("method or reference is too long") }
+            guard method.count <= 40 else { throw RemitError.invalid("the payment method can be 40 characters at most") }
+            guard reference.count <= 200 else { throw RemitError.invalid("the reference can be 200 characters at most") }
             try db.run("INSERT INTO payments(invoice_id, amount, day, method, reference, bank_line_id, created_at) VALUES(?,?,?,?,?,?,?)",
                        [.int(invoiceId), .int(input.amount), .of(day), .text(method), .text(reference), .of(bankLineId), .int(now)])
             try log(invoiceId, "payment", "Payment of \(Money.display(input.amount, currency: currency)) recorded")

@@ -69,6 +69,14 @@ import Testing
         #expect(try w.ledger.updateCustomer(c.id, .init(name: "Acme GmbH", termsDays: 7)).termsDays == 7)
     }
 
+    @Test func aFieldThatIsTooLongIsNamed() throws {
+        let w = try World()
+        #expect(failure { _ = try w.ledger.createCustomer(.init(name: "Acme", address: String(repeating: "a", count: 501))) }?.message == "address can be 500 characters at most")
+        #expect(failure { _ = try w.ledger.createCustomer(.init(name: "Acme", notes: String(repeating: "a", count: 2001))) }?.message == "notes can be 2,000 characters at most")
+        let inv = try w.issued(try w.customer())
+        #expect(failure { _ = try w.ledger.recordPayment(inv.id, .init(amount: 1, reference: String(repeating: "a", count: 201))) }?.message.contains("reference") == true)
+    }
+
     @Test func removingDeletesOrArchives() throws {
         let w = try World()
         let fresh = try w.customer("Fresh Co")

@@ -361,7 +361,8 @@ public final class Ledger: @unchecked Sendable {
         guard terms >= 0, terms <= 365 else { throw RemitError.invalid("payment terms must be 0 to 365 days") }
         let address = (input.address ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let notes = (input.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard address.count <= 500, notes.count <= 2000 else { throw RemitError.invalid("address or notes is too long") }
+        guard address.count <= 500 else { throw RemitError.invalid("address can be 500 characters at most") }
+        guard notes.count <= 2000 else { throw RemitError.invalid("notes can be 2,000 characters at most") }
         return CleanCustomer(name: name, email: email, address: address, currency: currency, notes: notes, terms: terms)
     }
 

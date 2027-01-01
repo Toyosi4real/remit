@@ -683,8 +683,8 @@ async function customerDialog(c, done) {
   const email = h('input', { type: 'email', value: c ? c.email : '', placeholder: 'accounts@example.com' });
   const currency = h('input', { type: 'text', value: c ? c.currency : defaults.currency, maxlength: '3', style: 'text-transform:uppercase' });
   const terms = h('input', { type: 'number', min: '0', max: '365', value: c ? c.termsDays : defaults.defaultTermsDays });
-  const address = h('textarea', { rows: '3' }, c ? c.address : '');
-  const notes = h('textarea', { rows: '2', placeholder: 'Private. Never shown to the customer.' }, c ? c.notes : '');
+  const address = h('textarea', { rows: '3', maxlength: '500' }, c ? c.address : '');
+  const notes = h('textarea', { rows: '2', maxlength: '2000', placeholder: 'Private. Never shown to the customer.' }, c ? c.notes : '');
   dialog({ title: c ? 'Edit customer' : 'New customer', submit: c ? 'Save changes' : 'Add customer',
     body: [field('Name', name), field('Email', email, 'invoices and reminders go here'), h('div', { class: 'row' }, field('Currency', currency), field('Payment terms', terms, 'days')), field('Billing address', address), field('Notes', notes)],
     onSubmit: async () => {
