@@ -1470,6 +1470,7 @@ async function route() {
   try {
     state.meta = await get('/meta');
     if (mine !== navId) return;
+    if (state.meta.toReview != null) state.bankCount = state.meta.toReview;
     const [a, b, c] = parts;
     if (!a) await overview();
     else if (a === 'invoices' && !b) await invoiceList(params);

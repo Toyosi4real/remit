@@ -607,6 +607,8 @@ extension Ledger {
         }
     }
 
+    public func depositsToReview() throws -> Int64 { try locked { try bankLinesToReview() } }
+
     func bankLinesToReview() throws -> Int64 { try db.scalar("SELECT COUNT(*) FROM bank_lines WHERE " + Ledger.toReview) }
 
     public func bankLine(_ id: Int64) throws -> BankLine {

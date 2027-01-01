@@ -114,7 +114,10 @@ public final class API: Sendable {
 
     private struct Message: Codable { var error: String }
     private struct Done: Codable { var ok = true; var result: String? }
-    private struct Meta: Codable { var version: String; var demo: Bool; var mergeFields: [String]; var locked: Bool; var today: Day; var business: String }
+    private struct Meta: Codable { var version: String; var demo: Bool; var mergeFields: [String]; var locked: Bool; var today: Day; var business: String
+        /// Deposits waiting for a person. Left out for a caller who has not shown the key.
+        var toReview: Int64?
+    }
     private struct Overview: Codable {
         var summary: Summary; var cash: [CashMonth]; var aging: AgingRow; var forecast: Forecast
         var attention: [Invoice]; var activity: [Event]; var business: String
@@ -175,6 +178,11 @@ public final class API: Sendable {
         return diff == 0
     }
 
+    private func authorised(_ req: HTTPRequest) -> Bool {
+        guard let key, let given = req.headers["authorization"], given.hasPrefix("Bearer ") else { return false }
+        return API.same(String(given.dropFirst(7)), key)
+    }
+
     /// Nil means "not mine": the caller serves the console's own files.
     public func handle(_ req: HTTPRequest) -> HTTPResponse? {
         let parts = req.path.split(separator: "/").map(String.init)
@@ -195,13 +203,12 @@ public final class API: Sendable {
             }
             let route = Array(parts.dropFirst())
             if route == ["meta"], req.method == "GET" || req.method == "HEAD" {
-                return json(Meta(version: Remit.version, demo: demo, mergeFields: Template.fields, locked: key != nil, today: ledger.today, business: key == nil ? ledger.settings.businessName : ""))
+                let known = key == nil || authorised(req)
+                return json(Meta(version: Remit.version, demo: demo, mergeFields: Template.fields, locked: key != nil, today: ledger.today, business: key == nil ? ledger.settings.businessName : "",
+                                 toReview: known ? try ledger.depositsToReview() : nil))
             }
-            if let key {
-                let given = req.headers["authorization"] ?? ""
-                guard given.hasPrefix("Bearer "), API.same(String(given.dropFirst(7)), key) else {
-                    return fail(401, "an access key is required")
-                }
+            if key != nil {
+                guard authorised(req) else { return fail(401, "an access key is required") }
             } else if HostGuard.isForged(method: req.method, headers: req.headers) {
                 // With a key set the key itself settles it: another site cannot know it.
                 return fail(403, "changes can only be made from the console itself, not from a page on another site")

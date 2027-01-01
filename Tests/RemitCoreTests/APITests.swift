@@ -103,6 +103,16 @@ import Testing
         }
     }
 
+    @Test func theReviewCountIsOnlyForThoseWithTheKey() throws {
+        let w = try World()
+        _ = try w.ledger.importStatement(name: "a.csv", csv: "date,description,amount\n2026-03-02,MYSTERY,12.00\n")
+        let meta = { (api: API, headers: [String: String]) in api.handle(HTTPRequest(method: "GET", path: "/api/meta", headers: headers))!.text }
+        #expect(meta(API(ledger: w.ledger), [:]).contains("\"toReview\":1"))
+        let locked = API(ledger: w.ledger, key: "k")
+        #expect(!meta(locked, [:]).contains("toReview") && !meta(locked, ["authorization": "Bearer x"]).contains("toReview"))
+        #expect(meta(locked, ["authorization": "Bearer k"]).contains("\"toReview\":1"))
+    }
+
     @Test func aDeadLinkExplainsItselfToTheCustomer() throws {
         let w = try World()
         let inv = try w.issued(try w.customer())
