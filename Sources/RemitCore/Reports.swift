@@ -57,6 +57,24 @@ public struct Forecast: Codable, Sendable {
     public var total: Int64
 }
 
+public struct TaxRow: Codable, Equatable, Sendable {
+    public var taxBp: Int64
+    /// What was billed at this rate, after discounts and before tax.
+    public var base: Int64
+    public var tax: Int64
+    public var invoices: Int64
+}
+
+/// Tax charged on the invoices dated in a period, by rate. Void invoices and drafts are not in it.
+public struct TaxReport: Codable, Equatable, Sendable {
+    public var currency: String
+    public var from: Day?
+    public var to: Day?
+    public var rows: [TaxRow]
+    public var base: Int64
+    public var tax: Int64
+}
+
 extension Ledger {
     public func currencies() throws -> [String] {
         try locked {
@@ -176,6 +194,52 @@ extension Ledger {
             }
             return Forecast(currency: cur, weeks: out, later: later, total: total)
         }
+    }
+
+    /// The tax charged between two invoice dates, both included, whether or not it has been paid.
+    ///
+    /// Worked out again from each invoice's own lines and discount, by the same arithmetic that made its total, so the
+    /// report adds up to the invoices to the last penny. What was billed without tax has a row of its own.
+    public func taxReport(from: Day? = nil, to: Day? = nil, currency: String? = nil) throws -> TaxReport {
+        if let from, let to, from > to { throw RemitError.invalid("the first day is after the last") }
+        return try locked {
+            let cur = currency ?? settings.currency
+            var lines: [Int64: [LineInput]] = [:], discounts: [Int64: Discount] = [:], order: [Int64] = []
+            for r in try db.query("""
+                SELECT i.id, i.discount_kind, i.discount_value, l.qty_milli, l.unit_minor, l.tax_bp FROM invoices i
+                JOIN invoice_lines l ON l.invoice_id = i.id
+                WHERE i.status IN ('open','paid') AND i.currency = ? AND i.issue_day BETWEEN ? AND ? ORDER BY i.id, l.position
+                """, [.text(cur), .of(from?.n ?? Int(Int32.min)), .of(to?.n ?? Int(Int32.max))]) {
+                let id = r.int("id")
+                if discounts[id] == nil {
+                    discounts[id] = Discount.make(kind: r.text("discount_kind"), value: r.int("discount_value"))
+                    order.append(id)
+                }
+                lines[id, default: []].append(LineInput(description: "", qtyMilli: r.int("qty_milli"), unitMinor: r.int("unit_minor"), taxBp: r.int("tax_bp")))
+            }
+            var rows: [Int64: TaxRow] = [:]
+            func add(_ bp: Int64, _ base: Int64, _ tax: Int64) {
+                var row = rows[bp] ?? TaxRow(taxBp: bp, base: 0, tax: 0, invoices: 0)
+                row.base += base; row.tax += tax; row.invoices += 1
+                rows[bp] = row
+            }
+            for id in order {
+                let t = try Totals.compute(lines: lines[id]!, discount: discounts[id]!)
+                for g in t.taxGroups { add(g.taxBp, g.base, g.tax) }
+                let untaxed = t.subtotal - t.discount - t.taxGroups.reduce(Int64(0)) { $0 + $1.base }
+                if untaxed > 0 { add(0, untaxed, 0) }
+            }
+            let sorted = rows.values.sorted { $0.taxBp > $1.taxBp }
+            return TaxReport(currency: cur, from: from, to: to, rows: sorted, base: sorted.reduce(0) { $0 + $1.base }, tax: sorted.reduce(0) { $0 + $1.tax })
+        }
+    }
+
+    public func exportTaxCSV(from: Day? = nil, to: Day? = nil, currency: String? = nil) throws -> String {
+        let report = try taxReport(from: from, to: to, currency: currency)
+        let m = { (v: Int64) in Money.plain(v, currency: report.currency) }
+        var out = "rate,currency,billed before tax,tax,invoices\n"
+        for r in report.rows { out += [InvoicePage.percent(r.taxBp), report.currency, m(r.base), m(r.tax), String(r.invoices)].map(CSV.field).joined(separator: ",") + "\n" }
+        return out + ["Total", report.currency, m(report.base), m(report.tax), ""].map(CSV.field).joined(separator: ",") + "\n"
     }
 
     /// Every payment received between two days (both included), oldest first: what a bookkeeper reconciles against the bank.

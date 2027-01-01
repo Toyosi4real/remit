@@ -523,6 +523,28 @@ import Testing
         #expect(f.weeks.map(\.start) == [day("2026-06-01"), day("2026-06-08"), day("2026-06-15"), day("2026-06-22")])
     }
 
+    @Test func taxIsReportedByRateAndAddsUpToTheInvoices() throws {
+        let w = try World("2026-06-30")
+        let c = try w.customer()
+        func bill(_ on: String, _ lines: [LineInput], _ discount: Discount = .none) throws -> Invoice {
+            let made = try w.ledger.createInvoice(.init(customerId: c.id, issueDay: day(on), lines: lines, discount: discount))
+            return try w.ledger.sendInvoice(made.invoice.id, deliver: false).invoice
+        }
+        let a = try bill("2026-04-01", [w.line(10_000, tax: 2000), w.line(3_333, tax: 500), w.line(1_000)], .percent(1000))
+        let b = try bill("2026-06-30", [w.line(999, tax: 2000)])
+        _ = try bill("2026-03-31", [w.line(50_000, tax: 2000)])                 // the day before the quarter
+        _ = try w.ledger.voidInvoice(try bill("2026-05-01", [w.line(7_000, tax: 2000)]).id)
+        _ = try w.draft(c, 8_000, issue: "2026-05-02")
+        let t = try w.ledger.taxReport(from: day("2026-04-01"), to: day("2026-06-30"))
+        #expect(t.rows.map(\.taxBp) == [2000, 500, 0] && t.rows.map(\.invoices) == [2, 1, 1])
+        #expect(t.tax == a.tax + b.tax && t.base + t.tax == a.total + b.total)
+        #expect(t.rows[0].base == 9_999 && t.rows[2] == TaxRow(taxBp: 0, base: 900, tax: 0, invoices: 1))
+        #expect(try w.ledger.taxReport().base > t.base && w.ledger.taxReport(currency: "EUR").rows.isEmpty)
+        #expect(failure { _ = try w.ledger.taxReport(from: day("2026-06-30"), to: day("2026-04-01")) }?.kind == .invalid)
+        let csv = API(ledger: w.ledger).handle(HTTPRequest(method: "GET", path: "/api/export/tax.csv", query: ["from": "2026-06-01"]))!
+        #expect(csv.text == "rate,currency,billed before tax,tax,invoices\n20%,USD,9.99,2.00,1\nTotal,USD,9.99,2.00,\n")
+    }
+
     @Test func paymentsExportCoversARangeOfDays() throws {
         let w = try World("2026-06-15")
         let inv = try w.issued(try w.customer(), 10_000, issue: "2026-04-30", due: "2026-05-14")

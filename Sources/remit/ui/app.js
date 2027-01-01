@@ -1017,6 +1017,32 @@ function paymentsDialog() {
       saveCsv(csv, `payments-${from.value || 'first'}-to-${to.value || state.meta.today}.csv`);
     } });
 }
+/** Tax by rate for a period the reader picks. It starts on the last full quarter, which is what most returns cover. */
+function taxCard(cur) {
+  const all = periods(state.meta.today);
+  const from = h('input', { type: 'date', 'aria-label': 'From' }), to = h('input', { type: 'date', 'aria-label': 'To' });
+  const pick = h('select', { 'aria-label': 'Period', onchange: () => { if (pick.value !== '') { [from.value, to.value] = all[pick.value][1]; load(); } } },
+    all.map(([label], n) => h('option', { value: n, selected: label === 'Last quarter' }, label)), h('option', { value: '' }, 'Other dates'));
+  for (const el of [from, to]) el.addEventListener('change', () => { pick.value = ''; load(); });
+  const query = () => { const q = new URLSearchParams({ currency: cur }); if (from.value) q.set('from', from.value); if (to.value) q.set('to', to.value); return q; };
+  const body = h('div', {});
+  let seq = 0;
+  async function load() {
+    const mine = ++seq;
+    const t = await act(() => get('/reports/tax?' + query()));
+    if (!t || mine !== seq) return;
+    fill(body, t.rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Rate'), h('th', { class: 'num hide-sm' }, 'Invoices'), h('th', { class: 'num' }, 'Billed before tax'), h('th', { class: 'num' }, 'Tax'))),
+      h('tbody', {}, t.rows.map(r => h('tr', {}, h('td', { class: 'strong' }, r.taxBp ? pct(r.taxBp) : 'No tax'), h('td', { class: 'num hide-sm' }, r.invoices), h('td', { class: 'num' }, money(r.base, cur)), h('td', { class: 'num strong' }, r.taxBp ? money(r.tax, cur) : '–')))),
+      h('tfoot', {}, h('tr', {}, h('td', {}, 'Total'), h('td', { class: 'hide-sm' }), h('td', { class: 'num' }, money(t.base, cur)), h('td', { class: 'num' }, money(t.tax, cur))))))
+      : h('div', { class: 'empty' }, h('b', {}, 'Nothing was billed in this period'), 'Choose other dates.'));
+  }
+  [from.value, to.value] = all[pick.value][1];
+  load();
+  return h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'card-head' }, h('h2', {}, 'Tax charged'), h('span', { class: 'note' }, 'By invoice date, paid or not; void invoices are left out')),
+    h('div', { class: 'body' }, h('div', { class: 'filters', style: 'margin:0' }, field('Period', pick), field('From', from), field('To', to),
+      h('button', { class: 'btn', onclick: () => download('/export/tax.csv?' + query(), `tax-${from.value || 'first'}-to-${to.value || state.meta.today}.csv`) }, icon('down'), 'Tax CSV'))), body);
+}
 async function reports() {
   const [aging, forecast, cash, summary] = await Promise.all([get(withCurrency('/reports/aging')), get(withCurrency('/reports/forecast?weeks=8')), get(withCurrency('/reports/cash?months=12')), get(withCurrency('/overview')).then(o => o.summary)]);
   const cur = aging.currency;
@@ -1033,6 +1059,7 @@ async function reports() {
         h('tbody', {}, aging.rows.map(r => h('tr', rowTo('#/customers/' + r.customerId),
           h('td', { class: 'strong' }, h('a', { href: '#/customers/' + r.customerId }, r.customerName)), cell(r.current), cell(r.d30), cell(r.d60), cell(r.d90), cell(r.older), h('td', { class: 'num strong' }, money(r.total, cur))))),
         h('tfoot', {}, h('tr', {}, h('td', {}, 'Total'), ...['current', 'd30', 'd60', 'd90', 'older', 'total'].map(k => h('td', { class: 'num' }, money(aging.totals[k], cur))))))) : null),
+    taxCard(cur),
     h('div', { class: 'grid two even' },
       h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Cash forecast'), h('span', { class: 'note' }, 'Due date plus how late each customer usually pays')),
         h('div', { class: 'table-wrap', style: 'margin-top:8px' }, h('table', { class: 'table' }, h('thead', {}, h('tr', {}, h('th', {}, 'Week of'), h('th', { class: 'num' }, 'Invoices'), h('th', { class: 'num' }, 'Expected'), h('th', { class: 'num' }, 'Already late'))),

@@ -235,12 +235,13 @@ public final class API: Sendable {
 
     private func auditFilter(_ req: HTTPRequest) throws -> AuditFilter {
         let text = { (name: String) in req.query[name].flatMap { $0.isEmpty ? nil : $0 } }
-        let day = { (name: String) throws -> Day? in
-            guard let raw = text(name) else { return nil }
-            guard let d = Day(raw) else { throw RemitError.invalid("“\(raw)” is not a date (use YYYY-MM-DD)") }
-            return d
-        }
-        return AuditFilter(entity: text("area"), action: text("action"), actor: text("who"), search: text("q"), from: try day("from"), to: try day("to"))
+        return AuditFilter(entity: text("area"), action: text("action"), actor: text("who"), search: text("q"), from: try day("from", req), to: try day("to", req))
+    }
+
+    private func day(_ name: String, _ req: HTTPRequest) throws -> Day? {
+        guard let raw = req.query[name], !raw.isEmpty else { return nil }
+        guard let d = Day(raw) else { throw RemitError.invalid("“\(raw)” is not a date (use YYYY-MM-DD)") }
+        return d
     }
 
     private func dispatch(_ method: String, _ r: [String], _ req: HTTPRequest) throws -> HTTPResponse {
@@ -369,21 +370,18 @@ public final class API: Sendable {
         case ("GET", 2, "reports"):
             switch r[1] {
             case "aging": return json(try ledger.aging(currency: currency))
+            case "tax": return json(try ledger.taxReport(from: try day("from", req), to: try day("to", req), currency: currency))
             case "cash": return json(try ledger.cash(currency: currency, months: try number("months", req) ?? 12))
             case "forecast": return json(try ledger.forecast(currency: currency, weeks: try number("weeks", req) ?? 8))
             default: throw RemitError.notFound("not found")
             }
         case ("GET", 2, "export"):
-            let day = { (name: String) throws -> Day? in
-                guard let raw = req.query[name], !raw.isEmpty else { return nil }
-                guard let d = Day(raw) else { throw RemitError.invalid("“\(raw)” is not a date (use YYYY-MM-DD)") }
-                return d
-            }
             let csv: String
             switch r[1] {
             case "audit.csv": csv = try ledger.exportAuditCSV(try auditFilter(req))
             case "invoices.csv": csv = try ledger.exportInvoicesCSV()
-            case "payments.csv": csv = try ledger.exportPaymentsCSV(from: try day("from"), to: try day("to"))
+            case "payments.csv": csv = try ledger.exportPaymentsCSV(from: try day("from", req), to: try day("to", req))
+            case "tax.csv": csv = try ledger.exportTaxCSV(from: try day("from", req), to: try day("to", req), currency: currency)
             case "aging.csv": csv = try ledger.exportAgingCSV(currency: currency)
             default: throw RemitError.notFound("not found")
             }

@@ -14,7 +14,7 @@ It is one self-contained program written in Swift: the ledger, the HTTP server a
 - **Bank matching.** Import a CSV statement and Remit pairs each deposit with the invoices it pays. Certain matches are recorded on their own; the rest wait in a review queue with a score and the reason for it.
 - **Audit log.** Every change that matters is written down with who made it, when, and what it was before and after: an invoice issued, a payment recorded or removed, a reminder sent, a customer or a setting edited. The line is saved in the same transaction as the change, so the log and the books cannot disagree.
 - **Admin.** One page for running the thing: the business profile with a live preview of the invoice heading, the audit log with filters, paging and CSV export, the size and contents of the database with an integrity check and one-click backups, a switch that holds every reminder at once, and a plain statement of how the server is secured.
-- **Reports.** Aged receivables, billed against collected by month, days sales outstanding, and a cash forecast that shifts each invoice by how late that customer usually pays.
+- **Reports.** Aged receivables, billed against collected by month, days sales outstanding, the tax charged at each rate over any period, and a cash forecast that shifts each invoice by how late that customer usually pays.
 
 | | |
 |---|---|
@@ -104,8 +104,8 @@ The console is a client of the same JSON API you can call yourself.
 | `GET POST /api/schedules`, `PUT DELETE /api/schedules/:id` | Recurring schedules |
 | `GET POST /api/reminders`, `PUT DELETE /api/reminders/:id`, `POST /api/reminders/preview` | Reminder rules, the outbox, and a message as a customer would read it |
 | `POST /api/bank/import`, `GET /api/bank`, `POST /api/bank/:id/apply` `link` `ignore` `restore`, `GET /api/bank/payers`, `GET /api/bank/statements`, `DELETE /api/bank/statements/:id` | Bank statements and learned payers; deleting a statement undoes its import; `link` joins a deposit to a payment already entered by hand |
-| `GET /api/reports/aging` `cash` `forecast` | Reports |
-| `GET /api/export/invoices.csv` `payments.csv` `aging.csv` `audit.csv` | CSV for a spreadsheet; payments take `from` and `to`, the audit log takes the same filters as below |
+| `GET /api/reports/aging` `cash` `forecast` `tax` | Reports; `tax` takes `from` and `to`, which are invoice dates |
+| `GET /api/export/invoices.csv` `payments.csv` `aging.csv` `tax.csv` `audit.csv` | CSV for a spreadsheet; payments and tax take `from` and `to`, the audit log takes the same filters as below |
 | `GET /api/admin` | Database size, row counts and schema version, the last automatic run, backups, reminder rules and security status |
 | `GET POST /api/admin/backups`, `GET DELETE /api/admin/backups/:name` | List backups, take one now, download or delete one |
 | `POST /api/admin/integrity` | Ask SQLite to verify the whole file |
