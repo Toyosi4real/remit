@@ -315,6 +315,21 @@ import Testing
         #expect(early.suggestion?.reasons.last?.hasPrefix("arrived before INV-") == true)
     }
 
+    @Test func aPaymentEnteredByHandIsNotCountedAgainFromTheStatement() throws {
+        let w = try World("2026-03-20")
+        let c = try w.customer("Juniper Coffee")
+        let first = try w.issued(c, 62_000, issue: "2026-02-01"), second = try w.issued(c, 62_000, issue: "2026-03-01")
+        try w.ledger.recordPayment(first.id, .init(amount: 62_000, day: day("2026-03-10")))
+        // The same money, now on the statement. It must not pay the second invoice.
+        #expect(try w.ledger.importStatement(name: "a", csv: "date,description,amount\n2026-03-11,BACS JUNIPER COFFEE,620.00\n").autoMatched == 0)
+        #expect(try w.reload(second).paid == 0)
+        let line = try w.ledger.bankLines()[0]
+        #expect(line.alreadyEntered?.invoiceId == first.id && line.suggestion?.auto == false)
+        // Two weeks later it is other money, and a deposit quoting the second invoice's number is beyond doubt.
+        #expect(try w.ledger.importStatement(name: "b", csv: "date,description,amount\n2026-03-12,BACS JUNIPER COFFEE \(second.number!),620.00\n").autoMatched == 1)
+        #expect(try w.reload(second).state == "paid")
+    }
+
     @Test func aBackdatedDepositIsDatedWhenTheMoneyArrived() throws {
         let w = try World("2026-03-20")
         let inv = try w.issued(try w.customer(), 5_000, issue: "2026-03-01", due: "2026-03-10")

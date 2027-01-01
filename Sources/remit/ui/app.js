@@ -889,6 +889,7 @@ async function bank() {
         h('div', { class: 'amount' }, money(l.amount, l.currency)),
         l.payments.length ? h('div', { class: 'suggest' }, h('div', { class: 'allocs' }, l.payments.map(p => h('div', {}, h('a', { href: '#/invoices/' + p.invoiceId, style: 'text-decoration:underline' }, `${p.invoiceNumber} · ${p.customerName}`), h('b', {}, money(p.amount, l.currency)))))) : null,
         tab === 'review' ? h('div', { class: 'suggest' },
+          l.alreadyEntered ? h('div', { class: 'small' }, 'This may be the payment you entered by hand for ', h('a', { href: '#/invoices/' + l.alreadyEntered.invoiceId, style: 'text-decoration:underline' }, l.alreadyEntered.invoiceNumber), ` on ${day(l.alreadyEntered.day)}. Matching it as well would count the money twice.`) : null,
           s ? [h('div', { class: 'top' }, h('span', { class: 'score ' + (s.score >= 90 ? 'high' : s.score >= 70 ? 'mid' : '') }, `${s.score}% match`), h('span', { class: 'reasons' }, s.reasons.join(' · '))),
             h('div', { class: 'allocs' }, s.allocations.map(a => h('div', {}, h('span', {}, `${a.number} · ${a.customerName}`, h('span', { class: 'muted' }, ` (owes ${money(a.balance, l.currency)})`)), h('b', {}, money(a.amount, l.currency)))),
               s.leftover ? h('div', { class: 'muted' }, h('span', {}, 'Left unplaced'), h('span', {}, money(s.leftover, l.currency))) : null)]

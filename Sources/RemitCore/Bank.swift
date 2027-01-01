@@ -84,6 +84,8 @@ public struct BankLine: Codable, Sendable {
     public var remaining: Int64
     public var payments: [Payment]
     public var suggestion: Suggestion?
+    /// A payment already entered by hand that looks like this same money: from the same payer, for the same amount, within days.
+    public var alreadyEntered: Payment?
 }
 
 public struct ImportResult: Codable, Equatable, Sendable {
@@ -488,17 +490,32 @@ extension Ledger {
         let remaining = r.int("amount") - allocated
         let ignored = r.bool("ignored")
         let state = ignored ? "ignored" : remaining == 0 ? "matched" : allocated > 0 ? "partial" : "unmatched"
-        var suggestion: Suggestion?
+        var suggestion: Suggestion?, entered: Payment?
         if !ignored, remaining > 0 {
             let currency = r.text("currency")
             if open[currency] == nil { open[currency] = try openInvoices(currency: currency) }
             let key = Matcher.payerKey(r.text("description"))
             let known = key.isEmpty ? nil : try db.one("SELECT customer_id FROM payer_aliases WHERE key = ?", [.text(key)])?.int("customer_id")
             suggestion = Matcher.suggest(amount: remaining, description: r.text("description"), open: open[currency]!, knownPayer: known, day: r.day("day"))
+            entered = try enteredByHand(amount: remaining, currency: currency, day: r.day("day"), description: r.text("description"), knownPayer: known)
+            // Counting it again would pay the customer's next invoice for the same amount with money that came in once.
+            if entered != nil, let score = suggestion?.score, score < 99 { suggestion?.auto = false }
         }
         return BankLine(id: r.int("id"), day: r.day("day"), amount: r.int("amount"), currency: r.text("currency"),
                         description: r.text("description"), state: state, allocated: allocated, remaining: remaining,
-                        payments: payments, suggestion: suggestion)
+                        payments: payments, suggestion: suggestion, alreadyEntered: entered)
+    }
+
+    /// The payment a person already entered for this deposit, if there seems to be one. People date a payment a little
+    /// before or after the bank does, so a few days either way still count.
+    private func enteredByHand(amount: Int64, currency: String, day: Day, description: String, knownPayer: Int64?) throws -> Payment? {
+        try payments(where: "p.bank_line_id IS NULL AND p.amount = ? AND i.currency = ? AND p.day BETWEEN ? AND ?",
+                     [.int(amount), .text(currency), .of(day.adding(days: -5)), .of(day.adding(days: 5))], limit: 20)
+            .filter { p in
+                if Matcher.referenceStrength(number: p.invoiceNumber, description: description) == 2 || Matcher.nameScore(name: p.customerName, description: description) >= 0.5 { return true }
+                return try knownPayer != nil && invoiceRow(p.invoiceId).int("customer_id") == knownPayer
+            }
+            .min { abs($0.day.n - day.n) < abs($1.day.n - day.n) }
     }
 
     /// True in SQL for a deposit that still needs someone: not set aside, with money left to place.
