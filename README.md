@@ -97,13 +97,18 @@ The console is a client of the same JSON API you can call yourself.
 | | |
 |---|---|
 | `GET /api/overview` | Figures for the overview page |
-| `GET POST /api/customers`, `GET PUT DELETE /api/customers/:id` | Customers |
+| `GET /api/meta` | Version, today's date for the business and the merge fields; the one API call that needs no key |
+| `GET PUT /api/settings` | Every setting, including the time zone, when reminders go out and how many daily backups are kept |
+| `GET POST /api/customers`, `GET PUT DELETE /api/customers/:id`, `POST /api/customers/:id/restore` | Customers; deleting one that has invoices archives it, and `restore` brings it back |
 | `GET POST /api/invoices`, `GET PUT DELETE /api/invoices/:id` | Invoices |
 | `POST /api/invoices/:id/send` `email` `link` `void` `duplicate` `payments` `pause` | Issue, email again, replace the customer link, void, copy, record a payment, hold reminders |
+| `GET /api/payments`, `DELETE /api/payments/:id` | The latest 100 payments; deleting one makes its amount owed again |
 | `POST /api/preview` | Totals for lines that are not saved yet |
 | `GET POST /api/schedules`, `PUT DELETE /api/schedules/:id` | Recurring schedules |
 | `GET POST /api/reminders`, `PUT DELETE /api/reminders/:id`, `POST /api/reminders/preview` | Reminder rules, the outbox, and a message as a customer would read it |
 | `POST /api/bank/import`, `GET /api/bank`, `POST /api/bank/:id/apply` `link` `ignore` `restore`, `GET /api/bank/payers`, `GET /api/bank/statements`, `DELETE /api/bank/statements/:id` | Bank statements and learned payers; deleting a statement undoes its import; `link` joins a deposit to a payment already entered by hand |
+| `POST /api/bank/auto` | Match again every deposit still waiting for review |
+| `POST /api/tick` | Create the recurring invoices and send the reminders that are due, without waiting for the minute |
 | `GET /api/reports/aging` `cash` `forecast` `tax` | Reports; `tax` takes `from` and `to`, which are invoice dates |
 | `GET /api/export/invoices.csv` `payments.csv` `aging.csv` `tax.csv` `audit.csv` | CSV for a spreadsheet; invoices, payments and tax take `from` and `to`, the audit log takes the same filters as below |
 | `GET /api/admin` | Database size, row counts and schema version, the last automatic run, backups, reminder rules and security status |
