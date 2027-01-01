@@ -112,17 +112,21 @@ const STATES = { draft: ['Draft', ''], sent: ['Sent', 'info'], viewed: ['Viewed'
 const pill = st => h('span', { class: 'pill ' + (STATES[st] || ['', ''])[1] }, (STATES[st] || [st])[0]);
 
 // ---------- API ----------
+/** Ends the reads of a page that has been left, so its answer cannot arrive late and be drawn over the next one. */
+let pageLoad = new AbortController();
+const LEFT = -1;
 class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
 async function api(method, path, body) {
   const headers = {};
   if (state.key) headers.Authorization = 'Bearer ' + state.key;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const signal = method === 'GET' ? pageLoad.signal : undefined;
   let res;
-  try { res = await fetch('/api' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }); }
-  catch { throw new ApiError('Cannot reach the server. Is remit still running?', 0); }
+  try { res = await fetch('/api' + path, { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) }); }
+  catch { if (signal && signal.aborted) throw new ApiError('', LEFT); throw new ApiError('Cannot reach the server. Is remit still running?', 0); }
   if (res.status === 401) { showGate(); throw new ApiError('An access key is required', 401); }
   const type = res.headers.get('content-type') || '';
-  const data = type.includes('json') ? await res.json() : await res.text();
+  const data = await (type.includes('json') ? res.json() : res.text()).catch(() => { throw new ApiError(signal && signal.aborted ? '' : 'The answer from the server was cut short', signal && signal.aborted ? LEFT : 0); });
   if (!res.ok) throw new ApiError((data && data.error) || 'The request failed', res.status);
   return data;
 }
@@ -136,7 +140,7 @@ function toast(message, bad) {
 }
 async function act(fn, done) {
   try { const r = await fn(); if (done) toast(done); return r; }
-  catch (e) { if (e.status !== 401) toast(e.message, true); return undefined; }
+  catch (e) { if (e.status !== 401 && e.status !== LEFT) toast(e.message, true); return undefined; }
 }
 
 // ---------- dialogs ----------
@@ -878,7 +882,7 @@ async function bank() {
           toast('Deposit matched'); reload();
         } });
       update();
-    }).catch(e => toast(e.message, true));
+    }).catch(e => { if (e.status !== LEFT && e.status !== 401) toast(e.message, true); });
   }
   function draw() {
     fill(tabBar, [['review', 'To review'], ['matched', 'Matched'], ['ignored', 'Ignored'], ['statements', 'Statements'], ['payers', 'Learned payers']].map(([k, label]) =>
@@ -1361,6 +1365,7 @@ function adminSecurity(host, a) {
 let navId = 0, navigated = false;
 async function route() {
   const mine = ++navId;
+  pageLoad.abort(); pageLoad = new AbortController();
   const [path, queryString = ''] = (location.hash.slice(1) || '/').split('?');
   const parts = path.split('/').filter(Boolean);
   const params = new URLSearchParams(queryString);
