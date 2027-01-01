@@ -186,6 +186,14 @@ function keepInAddress(page, filters) {
   history.replaceState(history.state, '', page + (String(q) ? '?' + q : ''));
 }
 
+async function runNow() {
+  const r = await act(() => api('POST', '/tick'));
+  if (!r) return;
+  toast(`${plural(r.remindersSent, 'reminder')} sent, ${plural(r.invoicesGenerated, 'recurring invoice')} created`);
+  if (r.remindersFailed) toast(`${plural(r.remindersFailed, 'reminder')} could not be sent. The outbox says why.`, true);
+  reload();
+}
+
 /** Draws a row of tabs: [key, label, count]. One of them takes the Tab key and the arrows move between them. Choosing one redraws
  *  the row, so focus is put back on it. */
 function drawTabs(host, items, current, choose) {
@@ -1008,7 +1016,7 @@ async function reminders() {
   }
   shell('reminders', [
     head('Reminders', 'Sent on their own. A paid invoice is never chased, and a backlog collapses into one message.', [
-      h('button', { class: 'btn', onclick: async () => { const r = await act(() => api('POST', '/tick')); if (r) { toast(`${plural(r.remindersSent, 'reminder')} sent, ${plural(r.invoicesGenerated, 'recurring invoice')} created`); reload(); } } }, 'Run now'),
+      h('button', { class: 'btn', onclick: runNow }, 'Run now'),
       h('button', { class: 'btn primary', onclick: () => edit(null) }, icon('plus'), 'New reminder')]),
     h('div', { class: 'card rail', style: 'margin-bottom:16px' }, data.rules.length ? data.rules.map(r => h('div', { class: 'rule' + (r.active ? '' : ' off') },
       h('div', { class: 'when' }, when(r.offsetDays)[0], h('small', {}, when(r.offsetDays)[1])),
@@ -1376,7 +1384,7 @@ function adminAutomation(host, a, reload) {
             h('dt', {}, 'Recurring schedules'), h('dd', {}, `${auto.activeSchedules} active`),
             h('dt', {}, 'Next recurring invoice'), h('dd', {}, auto.nextScheduledInvoice ? `${day(auto.nextScheduledInvoice)} · ${relative(auto.nextScheduledInvoice)}` : 'None scheduled'),
             h('dt', {}, 'Email'), h('dd', {}, a.security.emailSimulated ? 'Simulated: recorded, never sent' : 'Delivered by the configured mailer')),
-          h('button', { class: 'btn', style: 'margin-top:14px', onclick: async () => { const r = await act(() => api('POST', '/tick')); if (r) { toast(`${plural(r.remindersSent, 'reminder')} sent, ${plural(r.invoicesGenerated, 'recurring invoice')} created`); reload(); } } }, 'Run now')))));
+          h('button', { class: 'btn', style: 'margin-top:14px', onclick: runNow }, 'Run now')))));
 }
 
 function adminSecurity(host, a) {
