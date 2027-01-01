@@ -736,11 +736,13 @@ extension Ledger {
     public func autoMatch() throws -> Int {
         try acting(as: "automation") { try write {
             var matched = 0
-            for row in try db.query("SELECT id FROM bank_lines WHERE " + Ledger.toReview + " ORDER BY day, id") {
-                let line = try bankLine(row.int("id"))
+            var open: [String: [OpenInvoice]] = [:]
+            for row in try db.query("SELECT * FROM bank_lines WHERE " + Ledger.toReview + " ORDER BY day, id") {
+                let line = try bankLine(from: row, open: &open)
                 guard line.remaining > 0, let s = line.suggestion, s.auto else { continue }
                 // Only a person's decision teaches the matcher; its own guesses must not reinforce themselves.
                 try applyBankLine(line.id, s.allocations.map { AllocationInput(invoiceId: $0.invoiceId, amount: $0.amount) }, learn: false)
+                open[line.currency] = nil           // what is owed has changed for the deposits that follow
                 matched += 1
             }
             return matched
