@@ -60,6 +60,15 @@ import Testing
         #expect(failure { _ = try w.ledger.updateCustomer(c.id, .init(name: "Acme", currency: "USD")) }?.kind == .conflict)
     }
 
+    @Test func anEditKeepsTheCurrencyAndTermsItDoesNotMention() throws {
+        let w = try World()
+        let c = try w.customer(terms: 45, currency: "EUR")
+        _ = try w.draft(c)
+        let saved = try w.ledger.updateCustomer(c.id, .init(name: "Acme GmbH", email: c.email))
+        #expect(saved.name == "Acme GmbH" && saved.currency == "EUR" && saved.termsDays == 45)
+        #expect(try w.ledger.updateCustomer(c.id, .init(name: "Acme GmbH", termsDays: 7)).termsDays == 7)
+    }
+
     @Test func removingDeletesOrArchives() throws {
         let w = try World()
         let fresh = try w.customer("Fresh Co")

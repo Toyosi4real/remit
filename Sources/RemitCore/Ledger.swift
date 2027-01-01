@@ -348,16 +348,16 @@ public final class Ledger: @unchecked Sendable {
 
     private struct CleanCustomer { var name, email, address, currency, notes: String; var terms: Int64 }
 
-    private func clean(_ input: CustomerInput) throws -> CleanCustomer {
+    private func clean(_ input: CustomerInput, existing: Customer? = nil) throws -> CleanCustomer {
         let name = input.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 200 else { throw RemitError.invalid("customer name is required (200 characters at most)") }
         // The name goes into email subjects, where a line break would end the header.
         guard !name.contains(where: \.isNewline) else { throw RemitError.invalid("customer name must be one line") }
         let email = (input.email ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard email.isEmpty || Ledger.isEmail(email) else { throw RemitError.invalid("“\(email)” is not an email address") }
-        let currency = (input.currency ?? settings.currency).uppercased()
+        let currency = (input.currency ?? existing?.currency ?? settings.currency).uppercased()
         guard Money.isCurrency(currency) else { throw RemitError.invalid("currency must be a three-letter code like USD") }
-        let terms = input.termsDays ?? settings.defaultTermsDays
+        let terms = input.termsDays ?? existing?.termsDays ?? settings.defaultTermsDays
         guard terms >= 0, terms <= 365 else { throw RemitError.invalid("payment terms must be 0 to 365 days") }
         let address = (input.address ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let notes = (input.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -379,9 +379,9 @@ public final class Ledger: @unchecked Sendable {
 
     @discardableResult
     public func updateCustomer(_ id: Int64, _ input: CustomerInput) throws -> Customer {
-        let c = try clean(input)
-        return try write {
+        try write {
             let existing = try customer(id)
+            let c = try clean(input, existing: existing)
             if existing.currency != c.currency,
                try db.scalar("SELECT COUNT(*) FROM invoices WHERE customer_id = ?", [.int(id)]) > 0 {
                 throw RemitError.conflict("\(existing.name) already has invoices in \(existing.currency); the currency cannot change")
