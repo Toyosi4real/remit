@@ -361,3 +361,8 @@ code.policy { grid-column: 1 / -1; font: 12px/1.6 var(--mono); background: var(-
   .shell { display: block; } .main { padding: 0; max-width: none; }
   body, .card { background: #fff; color: #000; } .card { box-shadow: none; }
 }
+
+/* Safari on a phone zooms in on any field set smaller than 16px, and stays there. */
+@media (max-width: 860px) and (pointer: coarse) {
+  input, select, textarea, label.field :is(input, select, textarea) { font-size: 16px; }
+}
