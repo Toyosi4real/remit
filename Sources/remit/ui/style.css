@@ -255,6 +255,7 @@ dialog footer .error-text { margin-right: auto; }
 #toasts { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
 .toast { background: var(--ink); color: var(--bg); padding: 11px 14px; border-radius: 10px; box-shadow: var(--shadow-pop); font-weight: 550; max-width: 380px; animation: rise .18s ease-out; }
 .toast.bad { background: var(--bad); color: #fff; }
+[data-theme="dark"] .toast.bad { color: #2b0805; }
 @keyframes rise { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 .gate { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
