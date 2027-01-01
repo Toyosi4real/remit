@@ -301,6 +301,16 @@ extension Ledger {
         }
     }
 
+    public func exportCustomersCSV() throws -> String {
+        var out = "name,email,address,currency,terms (days),outstanding,overdue,paid to date,invoices,usually pays (days late),archived,notes\n"
+        for s in try customers(includeArchived: true) {
+            let c = s.customer, m = { (v: Int64) in Money.plain(v, currency: c.currency) }
+            out += [c.name, c.email, c.address, c.currency, String(c.termsDays), m(s.outstanding), m(s.overdue), m(s.paid), String(s.invoiceCount),
+                    s.averageDaysLate.map(String.init) ?? "", c.archived ? "yes" : "no", c.notes].map(CSV.field).joined(separator: ",") + "\n"
+        }
+        return out
+    }
+
     public func exportStatementCSV(customerId: Int64, from: Day? = nil, to: Day? = nil) throws -> String {
         let s = try accountStatement(customerId: customerId, from: from, to: to)
         let m = { (v: Int64) in Money.plain(v, currency: s.customer.currency) }

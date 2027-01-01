@@ -382,6 +382,7 @@ public final class API: Sendable {
             case "audit.csv": csv = try ledger.exportAuditCSV(try auditFilter(req))
             case "invoices.csv": csv = try ledger.exportInvoicesCSV(from: try day("from", req), to: try day("to", req))
             case "payments.csv": csv = try ledger.exportPaymentsCSV(from: try day("from", req), to: try day("to", req))
+            case "customers.csv": csv = try ledger.exportCustomersCSV()
             case "statement.csv": csv = try ledger.exportStatementCSV(customerId: try id(req.query["customer"] ?? ""), from: try day("from", req), to: try day("to", req))
             case "tax.csv": csv = try ledger.exportTaxCSV(from: try day("from", req), to: try day("to", req), currency: currency)
             case "aging.csv": csv = try ledger.exportAgingCSV(currency: currency)

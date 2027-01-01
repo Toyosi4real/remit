@@ -765,7 +765,7 @@ async function customerList(params) {
       : h('div', { class: 'empty' }, h('b', {}, q ? 'No customers match' : 'No customers yet'), q ? (showArchived || !all.some(c => c.customer.archived) ? 'Try part of a name or email address.' : 'Try part of a name or email address, or show archived customers.') : 'Add the people and companies you bill.'));
   }
   shell('customers', [
-    head('Customers', plural(all.filter(c => !c.customer.archived).length, 'customer'), [h('button', { class: 'btn primary', onclick: () => customerDialog(null, c => location.hash = '#/customers/' + c.id) }, icon('plus'), 'New customer')]),
+    head('Customers', plural(all.filter(c => !c.customer.archived).length, 'customer'), [all.length ? h('button', { class: 'btn', onclick: () => download('/export/customers.csv', `customers-${state.meta.today}.csv`) }, icon('down'), 'Export CSV') : null, h('button', { class: 'btn primary', onclick: () => customerDialog(null, c => location.hash = '#/customers/' + c.id) }, icon('plus'), 'New customer')]),
     all.length ? h('div', { class: 'toolbar' }, h('input', { type: 'search', placeholder: 'Search name or email', 'aria-label': 'Search customers', value: q, oninput: e => { q = e.target.value.trim().toLowerCase(); remember(); draw(); } }), all.some(c => c.customer.archived) ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: showArchived, onchange: e => { showArchived = e.target.checked; remember(); draw(); } }), 'Show archived') : null) : null,
     body]);
   draw();

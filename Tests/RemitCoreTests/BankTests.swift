@@ -585,6 +585,17 @@ import Testing
         #expect(csv.text.hasSuffix("2026-05-31,closing balance,,,USD,200.00,200.00,60.00\n"))
     }
 
+    @Test func customersExportHasWhatEachOwes() throws {
+        let w = try World("2026-06-30")
+        let c = try w.ledger.createCustomer(.init(name: "Smith, Jones & Co", email: "ap@smith.example", address: "1 Yard\nLeeds", currency: "USD", termsDays: 14))
+        let paid = try w.issued(c, 3_000, issue: "2026-05-01", due: "2026-05-15")
+        try w.ledger.recordPayment(paid.id, .init(amount: 3_000, day: day("2026-05-19")))
+        try w.issued(c, 12_345, issue: "2026-06-01", due: "2026-06-15")
+        let csv = API(ledger: w.ledger).handle(HTTPRequest(method: "GET", path: "/api/export/customers.csv"))!.text
+        let rows = CSV.parse(csv)
+        #expect(rows.count == 2 && rows[1] == ["Smith, Jones & Co", "ap@smith.example", "1 Yard\nLeeds", "USD", "14", "123.45", "123.45", "30.00", "2", "4", "no", ""])
+    }
+
     @Test func paymentsExportCoversARangeOfDays() throws {
         let w = try World("2026-06-15")
         let inv = try w.issued(try w.customer(), 10_000, issue: "2026-04-30", due: "2026-05-14")

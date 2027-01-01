@@ -111,7 +111,7 @@ The console is a client of the same JSON API you can call yourself.
 | `POST /api/bank/auto` | Match again every deposit still waiting for review |
 | `POST /api/tick` | Create the recurring invoices and send the reminders that are due, without waiting for the minute |
 | `GET /api/reports/aging` `cash` `forecast` `tax` | Reports; `tax` takes `from` and `to`, which are invoice dates |
-| `GET /api/export/invoices.csv` `payments.csv` `aging.csv` `tax.csv` `statement.csv` `audit.csv` | CSV for a spreadsheet; invoices, payments, tax and the statement take `from` and `to`, the statement also `customer`, the audit log takes the same filters as below |
+| `GET /api/export/customers.csv` `invoices.csv` `payments.csv` `aging.csv` `tax.csv` `statement.csv` `audit.csv` | CSV for a spreadsheet; invoices, payments, tax and the statement take `from` and `to`, the statement also `customer`, the audit log takes the same filters as below |
 | `GET /api/admin` | Database size, row counts and schema version, the last automatic run, backups, reminder rules and security status |
 | `GET POST /api/admin/backups`, `GET DELETE /api/admin/backups/:name` | List backups, take one now, download or delete one |
 | `POST /api/admin/integrity` | Ask SQLite to verify the whole file |

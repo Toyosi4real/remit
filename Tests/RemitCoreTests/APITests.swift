@@ -152,7 +152,7 @@ import Testing
         #expect(call(api, "GET", "/api/export/aging.csv")?.text.hasPrefix("customer,currency,not due") == true)
         #expect(call(api, "GET", "/api/export/payments.csv", query: ["from": "2026-01-01"])?.headers["Content-Disposition"] == "attachment; filename=\"payments.csv\"")
         #expect(call(api, "GET", "/api/export/payments.csv", query: ["from": "1 Jan"])?.status == 400)
-        #expect(call(api, "GET", "/api/export/customers.csv")?.status == 404)
+        #expect(call(api, "GET", "/api/export/nothing.csv")?.status == 404)
     }
 
     @Test func bankEndpoints() throws {
