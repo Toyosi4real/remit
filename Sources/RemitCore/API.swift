@@ -128,6 +128,7 @@ public final class API: Sendable {
     private struct PauseInput: Codable { var until: Day? }
     private struct PreviewMessage: Codable { var subject: String; var body: String; var offsetDays: Int64? }
     private struct ImportInput: Codable { var name: String?; var csv: String; var currency: String?; var dateOrder: String? }
+    private struct CustomersInput: Codable { var csv: String }
     private struct ApplyInput: Codable { var allocations: [AllocationInput] }
     private struct LinkInput: Codable { var paymentId: Int64 }
     private struct Count: Codable { var matched: Int }
@@ -269,6 +270,7 @@ public final class API: Sendable {
 
         case ("GET", 1, "customers"): return json(try ledger.customers(includeArchived: req.query["archived"] == "1"))
         case ("POST", 1, "customers"): return json(try ledger.createCustomer(try decode(CustomerInput.self, req)), status: 201)
+        case ("POST", 2, "customers") where r[1] == "import": return json(try ledger.importCustomers(csv: try decode(CustomersInput.self, req).csv), status: 201)
         case ("GET", 2, "customers"):
             let cid = try id(r[1])
             _ = try ledger.customer(cid)

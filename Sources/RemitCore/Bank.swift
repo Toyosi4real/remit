@@ -345,7 +345,7 @@ public enum Matcher {
 }
 
 extension Ledger {
-    private static func column(_ header: [String], _ names: [String], not other: String = "\n") -> Int? {
+    static func column(_ header: [String], _ names: [String], not other: String = "\n") -> Int? {
         for name in names { if let i = header.firstIndex(of: name) { return i } }
         for name in names { if let i = header.firstIndex(where: { $0.contains(name) && !$0.contains(other) }) { return i } }
         return nil

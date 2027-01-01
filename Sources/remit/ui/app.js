@@ -749,6 +749,20 @@ function lateChip(n) {
   if (n <= 0) return h('span', { class: 'pill good plain' }, n === 0 ? 'On time' : `${-n}d early`);
   return h('span', { class: 'pill plain ' + (n > 14 ? 'bad' : 'warn') }, `${n}d late`);
 }
+/** Reads customers out of a spreadsheet. A name already here is left alone, so a corrected file can simply be imported again. */
+function importCustomers() {
+  const file = h('input', { type: 'file', accept: '.csv,text/csv,text/plain' });
+  dialog({ title: 'Import customers', submit: 'Import', hint: 'From a spreadsheet saved as CSV.',
+    body: [field('File', file), h('p', { class: 'muted small' }, 'The first row names the columns. Only “name” is needed; “email”, “address”, “currency”, “terms” and “notes” are read when they are there. Customers already here are left as they are.')],
+    onSubmit: async () => {
+      if (!file.files[0]) throw new Error('Choose a file');
+      if (file.files[0].size > 3 * 1024 * 1024) throw new Error('That file is larger than 3 MB');
+      const r = await api('POST', '/customers/import', { csv: await statementText(file.files[0]) });
+      toast(`${plural(r.added, 'customer')} added` + (r.existing ? `, ${r.existing} already here` : ''));
+      await reload();
+      if (r.errors.length) dialog({ title: 'Some rows were skipped', body: h('pre', { class: 'msg' }, r.errors.join('\n')) });
+    } });
+}
 async function customerList(params) {
   const all = await get('/customers?archived=1');
   let showArchived = params.get('archived') === '1', q = (params.get('q') || '').toLowerCase();
@@ -765,7 +779,7 @@ async function customerList(params) {
       : h('div', { class: 'empty' }, h('b', {}, q ? 'No customers match' : 'No customers yet'), q ? (showArchived || !all.some(c => c.customer.archived) ? 'Try part of a name or email address.' : 'Try part of a name or email address, or show archived customers.') : 'Add the people and companies you bill.'));
   }
   shell('customers', [
-    head('Customers', plural(all.filter(c => !c.customer.archived).length, 'customer'), [all.length ? h('button', { class: 'btn', onclick: () => download('/export/customers.csv', `customers-${state.meta.today}.csv`) }, icon('down'), 'Export CSV') : null, h('button', { class: 'btn primary', onclick: () => customerDialog(null, c => location.hash = '#/customers/' + c.id) }, icon('plus'), 'New customer')]),
+    head('Customers', plural(all.filter(c => !c.customer.archived).length, 'customer'), [all.length ? h('button', { class: 'btn', onclick: () => download('/export/customers.csv', `customers-${state.meta.today}.csv`) }, icon('down'), 'Export CSV') : null, h('button', { class: 'btn', onclick: importCustomers }, 'Import'), h('button', { class: 'btn primary', onclick: () => customerDialog(null, c => location.hash = '#/customers/' + c.id) }, icon('plus'), 'New customer')]),
     all.length ? h('div', { class: 'toolbar' }, h('input', { type: 'search', placeholder: 'Search name or email', 'aria-label': 'Search customers', value: q, oninput: e => { q = e.target.value.trim().toLowerCase(); remember(); draw(); } }), all.some(c => c.customer.archived) ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: showArchived, onchange: e => { showArchived = e.target.checked; remember(); draw(); } }), 'Show archived') : null) : null,
     body]);
   draw();

@@ -100,6 +100,7 @@ The console is a client of the same JSON API you can call yourself.
 | `GET /api/meta` | Version, today's date for the business and the merge fields; the one API call that needs no key |
 | `GET PUT /api/settings` | Every setting, including the time zone, when reminders go out and how many daily backups are kept |
 | `GET POST /api/customers`, `GET PUT DELETE /api/customers/:id`, `POST /api/customers/:id/restore` | Customers; deleting one that has invoices archives it, and `restore` brings it back |
+| `POST /api/customers/import` | Add customers from `{"csv": "..."}`: a `name` column, and if you have them `email`, `address`, `currency`, `terms` and `notes` |
 | `GET /api/customers/:id/statement` | What a customer was billed and paid between `from` and `to`, with a running balance |
 | `GET POST /api/invoices`, `GET PUT DELETE /api/invoices/:id` | Invoices |
 | `POST /api/invoices/:id/send` `email` `link` `void` `duplicate` `payments` `pause` | Issue, email again, replace the customer link, void, copy, record a payment, hold reminders |

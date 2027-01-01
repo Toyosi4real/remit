@@ -97,6 +97,13 @@ public struct Customer: Codable, Equatable, Sendable {
     public var createdAt: Int64
 }
 
+public struct CustomerImport: Codable, Equatable, Sendable {
+    public var added = 0
+    /// Rows whose name is already in the books.
+    public var existing = 0
+    public var errors: [String] = []
+}
+
 public struct CustomerInput: Codable, Sendable {
     public var name: String
     public var email: String?

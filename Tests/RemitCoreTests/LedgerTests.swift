@@ -96,6 +96,24 @@ import Testing
         #expect(try w.ledger.invoices(state: "unpaid").count == 5 && w.ledger.invoices(state: "all") == all && w.ledger.invoices(state: "nonsense").isEmpty)
     }
 
+    @Test func customersAreImportedFromASpreadsheet() throws {
+        let w = try World()
+        try w.customer("Acme Ltd")
+        let csv = "\u{FEFF}Company;E-mail;Billing address;Payment terms;Currency\r\n"
+            + "Café Noir;ap@noir.example;\"1 Rue\r\nParis\";Net 45;eur\r\nacme ltd;x@y.example;;;\r\n;;;;\r\nBolt Co;not an address;;;\r\nCog Co;;;soon;\r\nDot Co;;;;\r\n"
+        let r = try w.ledger.importCustomers(csv: csv)
+        #expect(r.added == 2 && r.existing == 1 && r.errors.count == 2)
+        #expect(r.errors[0].hasPrefix("Row 5: ") && r.errors[1] == "Row 6: “soon” is not a number of days")
+        let noir = try #require(try w.ledger.customers().map(\.customer).first { $0.name == "Café Noir" })
+        #expect(noir.email == "ap@noir.example" && noir.currency == "EUR" && noir.termsDays == 45 && noir.address.contains("Paris"))
+        // The same file again adds nothing, and neither does our own export.
+        #expect(try w.ledger.importCustomers(csv: csv).added == 0)
+        #expect(try w.ledger.importCustomers(csv: w.ledger.exportCustomersCSV()) == CustomerImport(added: 0, existing: 3, errors: []))
+        #expect(failure { _ = try w.ledger.importCustomers(csv: "a,b\n1,2\n") }?.message.contains("no column is called “name”") == true)
+        #expect(failure { _ = try w.ledger.importCustomers(csv: "name\n") }?.kind == .invalid)
+        #expect(API(ledger: w.ledger).handle(HTTPRequest(method: "POST", path: "/api/customers/import", body: Data(#"{"csv":"name\nEve Co\n"}"#.utf8)))?.status == 201)
+    }
+
     @Test func removingDeletesOrArchives() throws {
         let w = try World()
         let fresh = try w.customer("Fresh Co")

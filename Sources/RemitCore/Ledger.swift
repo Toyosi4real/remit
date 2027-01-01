@@ -392,6 +392,54 @@ public final class Ledger: @unchecked Sendable {
         }
     }
 
+    /// Adds a customer for each row of a spreadsheet saved as CSV. Only a name column is needed. A name already in the books
+    /// is left as it is, so the same file can be imported again once the rows it complained about are put right.
+    @discardableResult
+    public func importCustomers(csv: String) throws -> CustomerImport {
+        let rows = CSV.parse(csv)
+        guard let header = rows.first?.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }), rows.count > 1 else {
+            throw RemitError.invalid("the file needs a row of column names and at least one customer")
+        }
+        guard rows.count <= 5001 else { throw RemitError.invalid("a file can hold 5,000 customers at most") }
+        guard let nameAt = Ledger.column(header, ["name", "customer", "company", "client"], not: "mail") else {
+            throw RemitError.invalid("no column is called “name”; the columns are: " + header.prefix(12).joined(separator: ", "))
+        }
+        let at = ["email": Ledger.column(header, ["email", "e-mail", "mail"]), "address": Ledger.column(header, ["address"], not: "mail"),
+                  "currency": Ledger.column(header, ["currency"]), "terms": Ledger.column(header, ["terms"]), "notes": Ledger.column(header, ["notes", "note"])]
+        return try write {
+            var result = CustomerImport()
+            var known = Set(try db.query("SELECT name FROM customers").map { $0.text("name").lowercased() })
+            for (n, row) in rows.enumerated().dropFirst() {
+                let cell = { (i: Int?) -> String? in
+                    guard let i, i < row.count else { return nil }
+                    var value = row[i].trimmingCharacters(in: .whitespacesAndNewlines)
+                    // The quote an export puts before =, +, - or @ is for the spreadsheet, not part of the text.
+                    if value.hasPrefix("'"), let next = value.dropFirst().first, "=+-@".contains(next) { value.removeFirst() }
+                    return value.isEmpty ? nil : value
+                }
+                if row.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { continue }
+                do {
+                    guard let name = cell(nameAt) else { throw RemitError.invalid("the name is empty") }
+                    guard !known.contains(name.lowercased()) else { result.existing += 1; continue }
+                    var terms: Int64?
+                    if let raw = cell(at["terms"]!) {
+                        // "30", "30 days" and "Net 30" all mean thirty days.
+                        let words = raw.split(whereSeparator: { !$0.isNumber })
+                        guard words.count == 1, let days = Int64(words[0]), !raw.contains("-") else { throw RemitError.invalid("“\(raw)” is not a number of days") }
+                        terms = days
+                    }
+                    try createCustomer(.init(name: name, email: cell(at["email"]!), address: cell(at["address"]!), currency: cell(at["currency"]!), termsDays: terms, notes: cell(at["notes"]!)))
+                    known.insert(name.lowercased())
+                    result.added += 1
+                } catch let e as RemitError {
+                    result.errors.append("Row \(n + 1): \(e.message)")
+                }
+            }
+            if result.added == 0, result.existing == 0 { throw RemitError.invalid("no customer could be read. " + result.errors.prefix(3).joined(separator: "; ")) }
+            return result
+        }
+    }
+
     @discardableResult
     public func updateCustomer(_ id: Int64, _ input: CustomerInput) throws -> Customer {
         try write {
