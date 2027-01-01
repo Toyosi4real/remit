@@ -432,12 +432,14 @@ function niceMax(v) {
 /** Grouped or single bars. groups: [{label, title, values:[n...]}], series: [{name, color}] */
 function barChart(groups, series, cur, opts = {}) {
   const W = 720, H = opts.height || 240, L = 52, R = 8, T = 10, B = 26;
-  const max = niceMax(Math.max(1, ...groups.flatMap(g => g.values)));
+  const major = 10 ** exponent(cur);
+  // With nothing to plot yet the axis runs to 100 of the currency, so new books do not start with five gridlines of "$0.01".
+  const most = Math.max(0, ...groups.flatMap(g => g.values));
+  const max = most > 0 ? niceMax(most) : 100 * major;
   const host = h('div', { class: 'chart' });
   const svg = h('svg', { viewBox: `0 0 ${W} ${H}`, role: 'group', 'aria-label': opts.label || 'Chart' });
   const y = v => T + (H - T - B) * (1 - v / max);
   // One style for the whole axis: all compact (£5K, £10K) or all plain, never a mix.
-  const major = 10 ** exponent(cur);
   const short = new Intl.NumberFormat('en', { style: 'currency', currency: cur, notation: 'compact', maximumFractionDigits: 1 });
   const axis = v => max / major >= 10000 ? short.format(v / major) : money(v, cur).replace(/\.0+$/, '');
   for (let i = 0; i <= 4; i++) {
