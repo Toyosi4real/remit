@@ -93,6 +93,16 @@ import Testing
         #expect(page.components(separatedBy: "<h1").count == 2 && page.contains("Invoice </span>INV-0001</h1>"))
     }
 
+    @Test func headFindsWhatGetFinds() throws {
+        let w = try World()
+        try w.issued(try w.customer())
+        let api = API(ledger: w.ledger)
+        for path in ["/api/meta", "/api/overview", "/api/invoices/1", "/api/export/invoices.csv", "/api/nothing", "/api/invoices/9"] {
+            let get = api.handle(HTTPRequest(method: "GET", path: path))!, head = api.handle(HTTPRequest(method: "HEAD", path: path))!
+            #expect(head.status == get.status && head.contentType == get.contentType, "\(path)")
+        }
+    }
+
     @Test func aDeadLinkExplainsItselfToTheCustomer() throws {
         let w = try World()
         let inv = try w.issued(try w.customer())

@@ -194,7 +194,7 @@ public final class API: Sendable {
                 } catch let e as RemitError where e.kind == .notFound { return invoicePage(InvoicePage.notFound, status: 404) }
             }
             let route = Array(parts.dropFirst())
-            if route == ["meta"], req.method == "GET" {
+            if route == ["meta"], req.method == "GET" || req.method == "HEAD" {
                 return json(Meta(version: Remit.version, demo: demo, mergeFields: Template.fields, locked: key != nil, today: ledger.today, business: key == nil ? ledger.settings.businessName : ""))
             }
             if let key {
@@ -207,7 +207,8 @@ public final class API: Sendable {
                 return fail(403, "changes can only be made from the console itself, not from a page on another site")
             }
             // Everything a request changes is credited to the person at the console.
-            return try ledger.acting(as: "console") { try dispatch(req.method, route, req) }
+            // HEAD asks for what GET would say; the server leaves the body out.
+            return try ledger.acting(as: "console") { try dispatch(req.method == "HEAD" ? "GET" : req.method, route, req) }
         } catch let e as RemitError {
             return fail(e.kind == .invalid ? 400 : e.kind == .notFound ? 404 : 409, e.message)
         } catch {
