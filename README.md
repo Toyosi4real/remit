@@ -128,7 +128,7 @@ Amounts are in minor units (`125000` is 1,250.00) and dates are `YYYY-MM-DD`. Er
 Sources/RemitCore   Money, dates, the ledger, automation, bank matching, reports, the API
 Sources/remit       Command line, the HTTP server, and the console (HTML, CSS, JavaScript)
 Sources/CSQLite     Module map for the system SQLite library
-Tests               The rules above, checked against a clock the tests control
+Tests               The rules above, checked against a clock the tests control, and the server over real sockets
 ```
 
 `RemitCore` has no knowledge of sockets or files beyond its database, and takes its clock and mailer as parameters, which is what lets the tests move time forward a day at a time and check exactly which reminders went out.

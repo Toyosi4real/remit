@@ -3,10 +3,10 @@ import RemitCore
 
 #if canImport(Glibc)
 import Glibc
-private let streamType = Int32(SOCK_STREAM.rawValue)
+let streamType = Int32(SOCK_STREAM.rawValue)
 #else
 import Darwin
-private let streamType = SOCK_STREAM
+let streamType = SOCK_STREAM
 #endif
 
 struct ServerError: Error, CustomStringConvertible { var description: String }

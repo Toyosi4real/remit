@@ -25,5 +25,6 @@ let package = Package(
             ]
         ),
         .testTarget(name: "RemitCoreTests", dependencies: ["RemitCore"]),
+        .testTarget(name: "RemitServerTests", dependencies: ["remit", "RemitCore"]),
     ]
 )
