@@ -106,6 +106,7 @@ func run() -> Never {
     var args = Array(CommandLine.arguments.dropFirst())
     guard let command = args.first else { print(usage); exit(2) }
     args.removeFirst()
+    if args.contains("--help") || args.contains("-h") { print(usage); exit(0) }
 
     switch command {
     case "version", "--version", "-v":
