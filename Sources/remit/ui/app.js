@@ -817,15 +817,18 @@ async function statementText(file) {
 }
 
 async function bank() {
-  const [lines, payers] = await Promise.all([get('/bank'), get('/bank/payers')]);
+  const [lines, payers, customers, base] = await Promise.all([get('/bank'), get('/bank/payers'), get('/customers?archived=1'), get('/settings').then(s => s.currency)]);
   state.bankCount = lines.filter(l => l.state === 'unmatched' || l.state === 'partial').length;
   let tab = 'review';
   const reload = () => bank();
   const order = h('select', { 'aria-label': 'Date format' }, [['auto', 'Dates: detect'], ['dmy', 'Dates: day first'], ['mdy', 'Dates: month first']].map(([v, l]) => h('option', { value: v }, l)));
+  // A statement rarely names its currency, and 500.00 from a euro account must not pay a 500.00 dollar invoice.
+  const currencies = [...new Set([base, ...customers.map(c => c.customer.currency)])];
+  const currency = h('select', { 'aria-label': 'Currency of the account', title: 'Used unless the file has a currency column' }, currencies.map(c => h('option', { value: c }, 'Account in ' + c)));
   const fileInput = h('input', { type: 'file', accept: '.csv,text/csv,text/plain', hidden: true, onchange: () => fileInput.files[0] && upload(fileInput.files[0]) });
   async function upload(file) {
     if (file.size > 3 * 1024 * 1024) { toast('That file is larger than 3 MB', true); return; }
-    const r = await act(() => statementText(file).then(csv => api('POST', '/bank/import', { name: file.name, csv, dateOrder: order.value })));
+    const r = await act(() => statementText(file).then(csv => api('POST', '/bank/import', { name: file.name, csv, currency: currency.value, dateOrder: order.value })));
     fileInput.value = '';
     if (!r) return;
     toast(`${plural(r.added, 'deposit')} added, ${r.autoMatched} matched automatically` + (r.duplicates ? `, ${r.duplicates} already imported` : ''));
@@ -835,7 +838,7 @@ async function bank() {
   const drop = h('div', { class: 'drop', ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
     ondrop: e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); } },
     h('div', { class: 'grow' }, h('b', {}, 'Import a bank statement'), h('div', { class: 'muted small' }, 'Drop a CSV export here. Money in is matched to unpaid invoices; money out is ignored. Importing the same file twice adds nothing.')),
-    order, fileInput, h('button', { class: 'btn primary', onclick: () => fileInput.click() }, 'Choose file'));
+    currencies.length > 1 ? currency : null, order, fileInput, h('button', { class: 'btn primary', onclick: () => fileInput.click() }, 'Choose file'));
   const body = h('div', { class: 'card' });
   const tabBar = h('div', { class: 'tabs', role: 'tablist' });
   const inTab = (l, t) => t === 'review' ? (l.state === 'unmatched' || l.state === 'partial') : l.state === t;
