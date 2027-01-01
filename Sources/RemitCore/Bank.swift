@@ -42,9 +42,9 @@ public enum CSV {
     }
 
     public static func field(_ s: String) -> String {
-        // A leading = + - @ would run as a formula when the export is opened in a spreadsheet.
+        // A leading = + - @ would run as a formula when the export is opened in a spreadsheet. A plain negative amount is only a number.
         var v = s
-        if let first = v.first, "=+-@\t\r".contains(first) { v = "'" + v }
+        if let first = v.first, "=+-@\t\r".contains(first), !(first == "-" && v.dropFirst().allSatisfy { $0.isASCII && ($0.isNumber || $0 == ".") }) { v = "'" + v }
         return v.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" }) ? "\"" + v.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : v
     }
 }

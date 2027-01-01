@@ -556,6 +556,35 @@ import Testing
         #expect(failure { _ = try w.ledger.exportInvoicesCSV(from: day("2026-06-01"), to: day("2026-05-01")) }?.kind == .invalid)
     }
 
+    @Test func aStatementRunsFromTheOpeningToTheClosingBalance() throws {
+        let w = try World("2026-06-30")
+        let c = try w.customer(), other = try w.customer("Other Co")
+        let a = try w.issued(c, 10_000, issue: "2026-04-10"), b = try w.issued(c, 20_000, issue: "2026-05-05")
+        try w.issued(c, 5_000, issue: "2026-06-20")
+        try w.issued(other, 99_000, issue: "2026-05-06")
+        _ = try w.ledger.voidInvoice(try w.issued(c, 7_000, issue: "2026-05-07").id)
+        _ = try w.draft(c, 8_000, issue: "2026-05-08")
+        try w.ledger.recordPayment(a.id, .init(amount: 4_000, day: day("2026-04-20")))
+        try w.ledger.recordPayment(b.id, .init(amount: 20_000, day: day("2026-05-05"), method: "card"))
+        try w.ledger.recordPayment(a.id, .init(amount: 6_000, day: day("2026-06-25")))
+
+        let may = try w.ledger.accountStatement(customerId: c.id, from: day("2026-05-01"), to: day("2026-05-31"))
+        #expect(may.opening == 6_000 && may.closing == 6_000 && may.billed == 20_000 && may.received == 20_000)
+        #expect(may.entries.map(\.kind) == ["invoice", "payment"] && may.entries.map(\.balance) == [26_000, 6_000])
+        let all = try w.ledger.accountStatement(customerId: c.id)
+        #expect(all.opening == 0 && all.entries.count == 6 && all.to == day("2026-06-30"))
+        #expect(all.closing == (try w.ledger.customers().first { $0.customer.id == c.id }!.outstanding))
+        #expect(failure { _ = try w.ledger.accountStatement(customerId: c.id, from: day("2026-07-01")) }?.kind == .invalid)
+
+        let api = API(ledger: w.ledger)
+        #expect(api.handle(HTTPRequest(method: "GET", path: "/api/customers/99/statement"))?.status == 404)
+        #expect(api.handle(HTTPRequest(method: "GET", path: "/api/export/statement.csv"))?.status == 404)
+        let csv = api.handle(HTTPRequest(method: "GET", path: "/api/export/statement.csv", query: ["customer": String(c.id), "from": "2026-05-01", "to": "2026-05-31"]))!
+        #expect(CSV.field("-5.00") == "-5.00" && CSV.field("-5+A1") == "'-5+A1")
+        #expect(csv.text.hasPrefix("date,entry,invoice,detail,currency,billed,paid,balance\n2026-05-01,opening balance,,,USD,,,60.00\n"))
+        #expect(csv.text.hasSuffix("2026-05-31,closing balance,,,USD,200.00,200.00,60.00\n"))
+    }
+
     @Test func paymentsExportCoversARangeOfDays() throws {
         let w = try World("2026-06-15")
         let inv = try w.issued(try w.customer(), 10_000, issue: "2026-04-30", due: "2026-05-14")

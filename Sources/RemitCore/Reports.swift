@@ -75,6 +75,33 @@ public struct TaxReport: Codable, Equatable, Sendable {
     public var tax: Int64
 }
 
+public struct AccountEntry: Codable, Equatable, Sendable {
+    public var day: Day
+    public var kind: String
+    public var invoiceId: Int64
+    public var number: String
+    /// How a payment was made, or when an invoice falls due.
+    public var detail: String
+    public var charge: Int64
+    public var payment: Int64
+    /// What the customer owes once this entry is counted.
+    public var balance: Int64
+}
+
+public struct AccountStatement: Codable, Equatable, Sendable {
+    public var customer: Customer
+    public var business: String
+    public var businessAddress: String
+    public var businessEmail: String
+    public var from: Day?
+    public var to: Day
+    public var opening: Int64
+    public var entries: [AccountEntry]
+    public var billed: Int64
+    public var received: Int64
+    public var closing: Int64
+}
+
 extension Ledger {
     public func currencies() throws -> [String] {
         try locked {
@@ -240,6 +267,50 @@ extension Ledger {
         var out = "rate,currency,billed before tax,tax,invoices\n"
         for r in report.rows { out += [InvoicePage.percent(r.taxBp), report.currency, m(r.base), m(r.tax), String(r.invoices)].map(CSV.field).joined(separator: ",") + "\n" }
         return out + ["Total", report.currency, m(report.base), m(report.tax), ""].map(CSV.field).joined(separator: ",") + "\n"
+    }
+
+    /// A customer's account between two days, both included: what they were billed and what they paid, in order. What came
+    /// before `from` is the opening balance. Drafts and void invoices were never owed, so they are not in it.
+    public func accountStatement(customerId: Int64, from: Day? = nil, to: Day? = nil) throws -> AccountStatement {
+        try locked {
+            let customer = try customer(customerId)
+            let last = to ?? today
+            if let from, from > last { throw RemitError.invalid("the first day is after the last") }
+            var entries: [AccountEntry] = []
+            for r in try db.query("SELECT id, number, issue_day, due_day, total FROM invoices WHERE customer_id = ? AND status IN ('open','paid') AND issue_day <= ? ORDER BY issue_day, id", [.int(customerId), .of(last)]) {
+                entries.append(AccountEntry(day: r.day("issue_day"), kind: "invoice", invoiceId: r.int("id"), number: r.text("number"),
+                                            detail: "Due \(r.day("due_day").long)", charge: r.int("total"), payment: 0, balance: 0))
+            }
+            for r in try db.query("SELECT p.day, p.amount, p.method, i.id, i.number FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.customer_id = ? AND p.day <= ? ORDER BY p.day, p.id", [.int(customerId), .of(last)]) {
+                entries.append(AccountEntry(day: r.day("day"), kind: "payment", invoiceId: r.int("id"), number: r.text("number"),
+                                            detail: r.text("method"), charge: 0, payment: r.int("amount"), balance: 0))
+            }
+            // On one day an invoice comes before the money that paid it. Each list is already in order, and that order is kept.
+            let ordered = entries.enumerated().sorted { a, b in a.element.day != b.element.day ? a.element.day < b.element.day : a.offset < b.offset }.map(\.element)
+            var out = AccountStatement(customer: customer, business: settings.businessName, businessAddress: settings.businessAddress, businessEmail: settings.businessEmail,
+                                       from: from, to: last, opening: 0, entries: [], billed: 0, received: 0, closing: 0)
+            for var entry in ordered {
+                out.closing += entry.charge - entry.payment
+                if let from, entry.day < from { out.opening = out.closing; continue }
+                entry.balance = out.closing
+                out.billed += entry.charge
+                out.received += entry.payment
+                out.entries.append(entry)
+            }
+            return out
+        }
+    }
+
+    public func exportStatementCSV(customerId: Int64, from: Day? = nil, to: Day? = nil) throws -> String {
+        let s = try accountStatement(customerId: customerId, from: from, to: to)
+        let m = { (v: Int64) in Money.plain(v, currency: s.customer.currency) }
+        var out = "date,entry,invoice,detail,currency,billed,paid,balance\n"
+        let line = { (cells: [String]) in cells.map(CSV.field).joined(separator: ",") + "\n" }
+        if let from = s.from { out += line([from.description, "opening balance", "", "", s.customer.currency, "", "", m(s.opening)]) }
+        for e in s.entries {
+            out += line([e.day.description, e.kind, e.number, e.detail, s.customer.currency, e.charge > 0 ? m(e.charge) : "", e.payment > 0 ? m(e.payment) : "", m(e.balance)])
+        }
+        return out + line([s.to.description, "closing balance", "", "", s.customer.currency, m(s.billed), m(s.received), m(s.closing)])
     }
 
     /// Every payment received between two days (both included), oldest first: what a bookkeeper reconciles against the bank.

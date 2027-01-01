@@ -349,3 +349,10 @@ code.policy { grid-column: 1 / -1; font: 12px/1.6 var(--mono); background: var(-
   .table.audit td:nth-child(2) { grid-column: 1; grid-row: 1; }
   .table.audit .what { grid-column: 1 / -1; min-width: 0; }
 }
+
+/* Printing a page of the console gives the page itself: no navigation, no buttons, black on white. */
+@media print {
+  .side, .topbar, .skip, #toasts, .head, .filters, .toolbar, .btn, .icon-btn { display: none !important; }
+  .shell { display: block; } .main { padding: 0; max-width: none; }
+  body, .card { background: #fff; color: #000; } .card { box-shadow: none; }
+}

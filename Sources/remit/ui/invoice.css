@@ -15,7 +15,7 @@ body.public { margin: 0; background: #f1f0ec; color: #16191d; font: 14px/1.5 ui-
 .sheet .parties { display: flex; justify-content: space-between; gap: 24px; padding: 26px 0; flex-wrap: wrap; }
 .sheet h2 { font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: #61676f; font-weight: 600; margin: 0 0 6px; }
 .sheet .who { font-weight: 600; font-size: 15px; }
-.sheet .dates { display: grid; gap: 6px; min-width: 200px; }
+.sheet .dates { display: grid; gap: 6px; align-content: start; min-width: 200px; }
 .sheet .dates div { display: flex; justify-content: space-between; gap: 24px; }
 .sheet .dates span { color: #61676f; }
 .sheet table { width: 100%; border-collapse: collapse; }
@@ -32,6 +32,10 @@ body.public { margin: 0; background: #f1f0ec; color: #16191d; font: 14px/1.5 ui-
 .sheet footer { margin-top: 32px; text-align: center; }
 .sheet footer button { font: inherit; font-weight: 600; height: 38px; padding: 0 16px; border-radius: 9px; border: 1px solid #cfccc1; background: #fff; color: #16191d; cursor: pointer; }
 .sheet footer button:hover { background: #f1f0ec; }
+.sheet.account .when { white-space: nowrap; padding-right: 16px; }
+.sheet.account td a { color: inherit; } .sheet.account td a:hover { text-decoration: underline; }
+.sheet.account .sub { display: block; color: #61676f; font-size: 13px; }
+.sheet.account .none { text-align: center; color: #61676f; padding: 28px 0; }
 .sheet.gone { max-width: 520px; text-align: center; margin-top: 12vh; }
 .sheet.gone h1 { font: 600 23px/1.25 ui-serif, "New York", Georgia, serif; letter-spacing: -.01em; margin: 0 0 12px; }
 .sheet.gone p { margin: 0 0 8px; color: #4a5058; }
@@ -41,6 +45,11 @@ body.public { margin: 0; background: #f1f0ec; color: #16191d; font: 14px/1.5 ui-
   /* Three columns do not fit a phone, so each line says how its amount came about in words under the description. */
   .sheet th:nth-child(n+2):nth-child(-n+4), .sheet td:nth-child(n+2):nth-child(-n+4) { display: none; }
   .sheet td .how { display: block; }
+  /* A statement keeps its columns and closes them up instead: the balance only makes sense beside what changed it. */
+  .sheet.account th:nth-child(n), .sheet.account td:nth-child(n) { display: table-cell; font-size: 12px; }
+  .sheet.account th:nth-child(1), .sheet.account td:nth-child(1) { white-space: normal; padding-right: 8px; }
+  .sheet.account th.num, .sheet.account td.num { padding-left: 8px; }
+  .sheet.account .sub { display: none; }
 }
 @media print {
   body.public { background: #fff; padding: 0; }

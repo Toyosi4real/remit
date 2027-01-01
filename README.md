@@ -14,7 +14,7 @@ It is one self-contained program written in Swift: the ledger, the HTTP server a
 - **Bank matching.** Import a CSV statement and Remit pairs each deposit with the invoices it pays. Certain matches are recorded on their own; the rest wait in a review queue with a score and the reason for it.
 - **Audit log.** Every change that matters is written down with who made it, when, and what it was before and after: an invoice issued, a payment recorded or removed, a reminder sent, a customer or a setting edited. The line is saved in the same transaction as the change, so the log and the books cannot disagree.
 - **Admin.** One page for running the thing: the business profile with a live preview of the invoice heading, the audit log with filters, paging and CSV export, the size and contents of the database with an integrity check and one-click backups, a switch that holds every reminder at once, and a plain statement of how the server is secured.
-- **Reports.** Aged receivables, billed against collected by month, days sales outstanding, the tax charged at each rate over any period, and a cash forecast that shifts each invoice by how late that customer usually pays.
+- **Reports.** Aged receivables, billed against collected by month, days sales outstanding, the tax charged at each rate over any period, a cash forecast that shifts each invoice by how late that customer usually pays, and a statement of account for any customer, ready to print for them.
 
 | | |
 |---|---|
@@ -100,6 +100,7 @@ The console is a client of the same JSON API you can call yourself.
 | `GET /api/meta` | Version, today's date for the business and the merge fields; the one API call that needs no key |
 | `GET PUT /api/settings` | Every setting, including the time zone, when reminders go out and how many daily backups are kept |
 | `GET POST /api/customers`, `GET PUT DELETE /api/customers/:id`, `POST /api/customers/:id/restore` | Customers; deleting one that has invoices archives it, and `restore` brings it back |
+| `GET /api/customers/:id/statement` | What a customer was billed and paid between `from` and `to`, with a running balance |
 | `GET POST /api/invoices`, `GET PUT DELETE /api/invoices/:id` | Invoices |
 | `POST /api/invoices/:id/send` `email` `link` `void` `duplicate` `payments` `pause` | Issue, email again, replace the customer link, void, copy, record a payment, hold reminders |
 | `GET /api/payments`, `DELETE /api/payments/:id` | The latest 100 payments; deleting one makes its amount owed again |
@@ -110,7 +111,7 @@ The console is a client of the same JSON API you can call yourself.
 | `POST /api/bank/auto` | Match again every deposit still waiting for review |
 | `POST /api/tick` | Create the recurring invoices and send the reminders that are due, without waiting for the minute |
 | `GET /api/reports/aging` `cash` `forecast` `tax` | Reports; `tax` takes `from` and `to`, which are invoice dates |
-| `GET /api/export/invoices.csv` `payments.csv` `aging.csv` `tax.csv` `audit.csv` | CSV for a spreadsheet; invoices, payments and tax take `from` and `to`, the audit log takes the same filters as below |
+| `GET /api/export/invoices.csv` `payments.csv` `aging.csv` `tax.csv` `statement.csv` `audit.csv` | CSV for a spreadsheet; invoices, payments, tax and the statement take `from` and `to`, the statement also `customer`, the audit log takes the same filters as below |
 | `GET /api/admin` | Database size, row counts and schema version, the last automatic run, backups, reminder rules and security status |
 | `GET POST /api/admin/backups`, `GET DELETE /api/admin/backups/:name` | List backups, take one now, download or delete one |
 | `POST /api/admin/integrity` | Ask SQLite to verify the whole file |

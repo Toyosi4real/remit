@@ -772,6 +772,7 @@ async function customerDetail(id) {
       c.archived ? h('button', { class: 'btn', onclick: async () => { if (await act(() => api('POST', `/customers/${id}/restore`), p.schedules.some(s => !s.active) ? 'Customer restored. Recurring schedules stay paused until you switch them on.' : 'Customer restored')) reload(); } }, 'Restore')
         : h('button', { class: 'btn danger', onclick: () => confirmDialog(`Remove ${c.name}?`, 'A customer with no invoices is deleted. One with history is archived instead, so the records stay intact.', 'Remove', async () => { const r = await api('DELETE', '/customers/' + id); toast(r.result === 'deleted' ? 'Customer deleted' : 'Customer archived'); location.hash = '#/customers'; }) }, 'Remove'),
       h('button', { class: 'btn', onclick: () => customerDialog(c, reload) }, icon('edit'), 'Edit'),
+      h('a', { class: 'btn', href: `#/customers/${id}/statement` }, 'Statement'),
       c.archived ? null : h('a', { class: 'btn primary', href: '#/invoices/new?customer=' + id }, icon('plus'), 'New invoice')], ['#/customers', 'Customers']),
     h('div', { class: 'grid kpis' },
       h('div', { class: 'card kpi' }, h('div', { class: 'label' }, 'Outstanding'), h('div', { class: 'value' }, money(p.summary.outstanding, cur)), h('div', { class: 'foot' }, plural(p.summary.openCount, 'unpaid invoice'))),
@@ -789,6 +790,38 @@ async function customerDetail(id) {
         h('dt', {}, 'Address'), h('dd', {}, c.address || '–'), h('dt', {}, 'Notes'), h('dd', {}, c.notes || '–'),
         h('dt', {}, 'Recurring'), h('dd', {}, p.schedules.length ? [p.schedules.map(s => h('div', {}, s.name, h('span', { class: 'muted small' }, s.active ? ` · next ${day(s.nextDay, false)}` : ' · paused'))), h('a', { href: '#/recurring', class: 'small', style: 'text-decoration:underline' }, 'Manage schedules')] : 'None')))))),
   ]);
+}
+
+/** What a customer was billed and what they paid, ready to print or save as a PDF for them. */
+async function customerStatement(id) {
+  const { summary: { customer: c } } = await get('/customers/' + id);
+  const cur = c.currency, paper = h('div', {});
+  const lines = text => String(text || '').split('\n').flatMap((l, k) => k ? [h('br'), l] : [l]);
+  const period = periodPicker('Everything', () => load());
+  let seq = 0;
+  async function load() {
+    const mine = ++seq;
+    const s = await act(() => get(`/customers/${id}/statement?` + period.query()));
+    if (!s || mine !== seq) return;
+    const row = (date, what, charge, paid, balance, strong) => h('tr', strong ? { class: 'strong' } : {}, h('td', { class: 'when' }, day(date)), h('td', {}, what), h('td', { class: 'num' }, charge ? money(charge, cur) : ''), h('td', { class: 'num' }, paid ? money(paid, cur) : ''), h('td', { class: 'num' }, money(balance, cur)));
+    fill(paper, h('div', { class: 'sheet account' },
+      h('header', {}, h('div', {}, h('div', { class: 'biz' }, s.business), h('div', { class: 'addr' }, lines(s.businessAddress)), h('div', { class: 'addr' }, s.businessEmail)),
+        h('div', { class: 'meta' }, h('div', { class: 'doc' }, 'Statement of account'), h('div', { class: 'no' }, money(s.closing, cur)), h('div', { class: 'addr' }, `owed on ${day(s.to)}`))),
+      h('section', { class: 'parties' }, h('div', {}, h('h2', {}, 'Account of'), h('div', { class: 'who' }, c.name), h('div', { class: 'addr' }, lines(c.address))),
+        h('div', { class: 'dates' }, h('div', {}, h('span', {}, 'From'), h('b', {}, s.from ? day(s.from) : 'The first invoice')), h('div', {}, h('span', {}, 'To'), h('b', {}, day(s.to))))),
+      h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Date'), h('th', {}, 'Entry'), h('th', { class: 'num' }, 'Billed'), h('th', { class: 'num' }, 'Paid'), h('th', { class: 'num' }, 'Balance'))),
+        h('tbody', {}, s.from ? row(s.from, 'Opening balance', 0, 0, s.opening) : null,
+          s.entries.map(e => row(e.day, [h('a', { href: '#/invoices/' + e.invoiceId }, e.kind === 'invoice' ? 'Invoice ' + e.number : 'Payment for ' + e.number), h('span', { class: 'sub' }, e.kind === 'invoice' ? e.detail : 'By ' + e.detail)], e.charge, e.payment, e.balance)),
+          s.entries.length ? null : h('tr', {}, h('td', { colspan: '5', class: 'none' }, 'Nothing was billed or paid in this period.')))),
+      h('section', { class: 'sums' }, h('div', {}, h('span', {}, 'Billed'), h('span', {}, money(s.billed, cur))), h('div', {}, h('span', {}, 'Paid'), h('span', {}, '−' + money(s.received, cur))),
+        h('div', { class: 'due' }, h('span', {}, 'Amount owed'), h('span', {}, money(s.closing, cur))))));
+  }
+  shell('customers', [
+    head('Statement of account', c.name, [
+      h('button', { class: 'btn', onclick: () => download(`/export/statement.csv?` + period.query({ customer: id }), `statement-${period.name()}.csv`) }, icon('down'), 'CSV'),
+      h('button', { class: 'btn primary', onclick: () => window.print() }, 'Print or save as PDF')], ['#/customers/' + id, c.name]),
+    h('div', { class: 'filters' }, period.fields), paper]);
+  await load();
 }
 
 // ---------- recurring ----------
@@ -1064,14 +1097,24 @@ function exportDialog(kind, hint, none) {
       saveCsv(csv, `${kind}-${from.value || 'first'}-to-${to.value || state.meta.today}.csv`);
     } });
 }
+/** Three boxes that choose a span of days: a named period, or any two dates. */
+function periodPicker(initial, changed) {
+  const all = periods(state.meta.today);
+  const from = h('input', { type: 'date' }), to = h('input', { type: 'date' });
+  const pick = h('select', { onchange: () => { if (pick.value !== '') { [from.value, to.value] = all[pick.value][1]; changed(); } } },
+    all.map(([label], n) => h('option', { value: n, selected: label === initial }, label)), h('option', { value: '' }, 'Other dates'));
+  for (const el of [from, to]) el.addEventListener('change', () => { pick.value = ''; changed(); });
+  [from.value, to.value] = all[pick.value][1];
+  return {
+    fields: [field('Period', pick), field('From', from), field('To', to)],
+    query: more => { const q = new URLSearchParams(more); if (from.value) q.set('from', from.value); if (to.value) q.set('to', to.value); return q; },
+    name: () => `${from.value || 'first'}-to-${to.value || state.meta.today}`,
+  };
+}
 /** Tax by rate for a period the reader picks. It starts on the last full quarter, which is what most returns cover. */
 function taxCard(cur) {
-  const all = periods(state.meta.today);
-  const from = h('input', { type: 'date', 'aria-label': 'From' }), to = h('input', { type: 'date', 'aria-label': 'To' });
-  const pick = h('select', { 'aria-label': 'Period', onchange: () => { if (pick.value !== '') { [from.value, to.value] = all[pick.value][1]; load(); } } },
-    all.map(([label], n) => h('option', { value: n, selected: label === 'Last quarter' }, label)), h('option', { value: '' }, 'Other dates'));
-  for (const el of [from, to]) el.addEventListener('change', () => { pick.value = ''; load(); });
-  const query = () => { const q = new URLSearchParams({ currency: cur }); if (from.value) q.set('from', from.value); if (to.value) q.set('to', to.value); return q; };
+  const period = periodPicker('Last quarter', () => load());
+  const query = () => period.query({ currency: cur });
   const body = h('div', {});
   let seq = 0;
   async function load() {
@@ -1084,11 +1127,10 @@ function taxCard(cur) {
       h('tfoot', {}, h('tr', {}, h('td', {}, 'Total'), h('td', { class: 'hide-sm' }), h('td', { class: 'num' }, money(t.base, cur)), h('td', { class: 'num' }, money(t.tax, cur))))))
       : h('div', { class: 'empty' }, h('b', {}, 'Nothing was billed in this period'), 'Choose other dates.'));
   }
-  [from.value, to.value] = all[pick.value][1];
   load();
   return h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'card-head' }, h('h2', {}, 'Tax charged'), h('span', { class: 'note' }, 'By invoice date, paid or not; void invoices are left out')),
-    h('div', { class: 'body' }, h('div', { class: 'filters', style: 'margin:0' }, field('Period', pick), field('From', from), field('To', to),
-      h('button', { class: 'btn', onclick: () => download('/export/tax.csv?' + query(), `tax-${from.value || 'first'}-to-${to.value || state.meta.today}.csv`) }, icon('down'), 'Tax CSV'))), body);
+    h('div', { class: 'body' }, h('div', { class: 'filters', style: 'margin:0' }, period.fields,
+      h('button', { class: 'btn', onclick: () => download('/export/tax.csv?' + query(), `tax-${period.name()}.csv`) }, icon('down'), 'Tax CSV'))), body);
 }
 async function reports() {
   const [aging, forecast, cash, summary] = await Promise.all([get(withCurrency('/reports/aging')), get(withCurrency('/reports/forecast?weeks=8')), get(withCurrency('/reports/cash?months=12')), get(withCurrency('/overview')).then(o => o.summary)]);
@@ -1429,6 +1471,7 @@ async function route() {
     else if (a === 'invoices' && c === 'edit') await invoiceEditor(Number(b), params);
     else if (a === 'invoices') await invoiceDetail(Number(b));
     else if (a === 'customers' && !b) await customerList(params);
+    else if (a === 'customers' && c === 'statement') await customerStatement(Number(b));
     else if (a === 'customers') await customerDetail(Number(b));
     else if (a === 'recurring') await recurring();
     else if (a === 'bank') await bank(params);

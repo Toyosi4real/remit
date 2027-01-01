@@ -267,6 +267,7 @@ public final class API: Sendable {
             guard let summary = try ledger.customers(includeArchived: true).first(where: { $0.customer.id == cid }) else { throw RemitError.notFound("not found") }
             return json(CustomerPage(summary: summary, invoices: try ledger.invoices(customerId: cid),
                                      schedules: try ledger.schedules().filter { $0.customerId == cid }))
+        case ("GET", 3, "customers") where r[2] == "statement": return json(try ledger.accountStatement(customerId: try id(r[1]), from: try day("from", req), to: try day("to", req)))
         case ("PUT", 2, "customers"): return json(try ledger.updateCustomer(try id(r[1]), try decode(CustomerInput.self, req)))
         case ("DELETE", 2, "customers"): return json(Done(result: try ledger.removeCustomer(try id(r[1]))))
         case ("POST", 3, "customers") where r[2] == "restore": return json(try ledger.restoreCustomer(try id(r[1])))
@@ -381,6 +382,7 @@ public final class API: Sendable {
             case "audit.csv": csv = try ledger.exportAuditCSV(try auditFilter(req))
             case "invoices.csv": csv = try ledger.exportInvoicesCSV(from: try day("from", req), to: try day("to", req))
             case "payments.csv": csv = try ledger.exportPaymentsCSV(from: try day("from", req), to: try day("to", req))
+            case "statement.csv": csv = try ledger.exportStatementCSV(customerId: try id(req.query["customer"] ?? ""), from: try day("from", req), to: try day("to", req))
             case "tax.csv": csv = try ledger.exportTaxCSV(from: try day("from", req), to: try day("to", req), currency: currency)
             case "aging.csv": csv = try ledger.exportAgingCSV(currency: currency)
             default: throw RemitError.notFound("not found")
