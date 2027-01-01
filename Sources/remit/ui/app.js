@@ -506,6 +506,13 @@ function paymentDialog(d, done) {
   amount.select();
 }
 
+/** The whole number in a box. An empty box is a question to ask, not a 0 to save. */
+function whole(el, label) {
+  const n = Number(el.value);
+  if (el.value.trim() === '' || !Number.isInteger(n)) throw new Error(`${label} must be a whole number`);
+  return n;
+}
+
 // A line-item editor shared by invoices and recurring schedules.
 function lineEditor(initial, cur, defaultTaxBp, onChange) {
   const tbody = h('tbody');
@@ -681,7 +688,7 @@ async function customerDialog(c, done) {
   dialog({ title: c ? 'Edit customer' : 'New customer', submit: c ? 'Save changes' : 'Add customer',
     body: [field('Name', name), field('Email', email, 'invoices and reminders go here'), h('div', { class: 'row' }, field('Currency', currency), field('Payment terms', terms, 'days')), field('Billing address', address), field('Notes', notes)],
     onSubmit: async () => {
-      const input = { name: name.value, email: email.value, currency: currency.value.toUpperCase(), termsDays: Number(terms.value), address: address.value, notes: notes.value };
+      const input = { name: name.value, email: email.value, currency: currency.value.toUpperCase(), termsDays: whole(terms, 'Payment terms'), address: address.value, notes: notes.value };
       const saved = c ? await api('PUT', '/customers/' + c.id, input) : await api('POST', '/customers', input);
       toast(c ? 'Customer saved' : 'Customer added'); done(saved);
     } });
@@ -784,7 +791,7 @@ async function recurring() {
         h('div', { style: 'display:flex;gap:20px;flex-wrap:wrap' }, h('label', { class: 'check' }, auto, 'Issue and email automatically'), h('label', { class: 'check' }, active, 'Active')),
         s && !s.active && s.nextDay < state.meta.today ? h('p', { class: 'muted small' }, 'Paused past its next date. Switching it on creates one invoice, for the latest date missed. To skip that one too, choose a later next invoice date.') : null],
       onSubmit: async () => {
-        const input = { customerId: customer.id, name: name.value, interval: interval.value, nextDay: next.value, endDay: end.value || undefined, termsDays: Number(terms.value), autoSend: auto.checked, active: active.checked, lines: editor.read(), discount: discount.read(), notes: notes.value };
+        const input = { customerId: customer.id, name: name.value, interval: interval.value, nextDay: next.value, endDay: end.value || undefined, termsDays: whole(terms, 'Terms'), autoSend: auto.checked, active: active.checked, lines: editor.read(), discount: discount.read(), notes: notes.value };
         if (!input.nextDay) throw new Error('Choose the date of the next invoice');
         if (s) await api('PUT', '/schedules/' + s.id, input); else await api('POST', '/schedules', input);
         toast(s ? 'Schedule saved' : 'Schedule created'); reload();
@@ -956,7 +963,7 @@ async function reminders() {
     dialog({ title: r ? 'Edit reminder' : 'New reminder', wide: true, submit: r ? 'Save changes' : 'Add reminder',
       body: [field('Days from the due date', offset, 'negative is before, positive is after'), field('Subject', subject), field('Message', body), h('div', {}, h('div', { class: 'muted small', style: 'margin-bottom:6px' }, 'Insert a merge field'), chips), h('div', {}, shownFor, shown), h('label', { class: 'check' }, active, 'Active')],
       onSubmit: async () => {
-        const input = { offsetDays: Number(offset.value), subject: subject.value, body: body.value, active: active.checked };
+        const input = { offsetDays: whole(offset, 'Days from the due date'), subject: subject.value, body: body.value, active: active.checked };
         if (r) await api('PUT', '/reminders/' + r.id, input); else await api('POST', '/reminders', input);
         toast('Reminder saved'); reload();
       } });
@@ -1157,7 +1164,6 @@ async function adminProfile(host) {
       f.paymentInstructions.value.trim() ? h('section', { class: 'notes pay' }, h('h2', {}, 'How to pay'), h('p', {}, multiline(f.paymentInstructions.value.trim())), h('p', {}, 'Reference: ', h('b', {}, number()))) : null);
   }
   Object.values(f).forEach(el => el.addEventListener('input', draw));
-  const whole = (el, label) => { const n = Number(el.value); if (el.value.trim() === '' || !Number.isInteger(n)) throw new Error(`${label} must be a whole number`); return n; };
   fill(host, h('div', { class: 'detail' },
     h('form', { class: 'card', novalidate: true, onsubmit: async e => {
       e.preventDefault(); error.textContent = '';
