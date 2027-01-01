@@ -872,6 +872,21 @@ import Testing
         #expect(try w.ledger.updateCustomer(c.id, .init(name: c.name, currency: "JPY")).currency == "JPY")
     }
 
+    @Test func aStandingPurchaseOrderIsOnEveryInvoice() throws {
+        let w = try World("2026-03-01")
+        let c = try w.customer()
+        var input = ScheduleInput(customerId: c.id, name: "Retainer", interval: "monthly", nextDay: day("2026-03-01"), lines: [w.line(5_000)], poNumber: " PO-7781 ")
+        let s = try w.ledger.createSchedule(input)
+        #expect(s.poNumber == "PO-7781")
+        try w.ledger.tick(); w.go("2026-04-01"); try w.ledger.tick()
+        #expect(try w.ledger.invoices().map(\.poNumber) == ["PO-7781", "PO-7781"])
+        input.nextDay = try w.ledger.schedule(s.id).nextDay
+        input.poNumber = "PO-9000\nsecond line"
+        #expect(failure { try w.ledger.updateSchedule(s.id, input) }?.message.contains("purchase order") == true)
+        input.poNumber = "PO-9000"
+        #expect(try w.ledger.updateSchedule(s.id, input).poNumber == "PO-9000")
+    }
+
     @Test func canLeaveDraftsForReview() throws {
         let w = try World("2026-03-10")
         _ = try retainer(w, try w.customer(), next: "2026-03-10", auto: false)

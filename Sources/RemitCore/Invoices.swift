@@ -113,6 +113,12 @@ extension Ledger {
         var totals: Totals
     }
 
+    static func cleanPO(_ raw: String?) throws -> String {
+        let po = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard po.count <= 60, !po.contains(where: \.isNewline) else { throw RemitError.invalid("a purchase order number is one line of 60 characters at most") }
+        return po
+    }
+
     private func clean(_ input: InvoiceInput) throws -> CleanInvoice {
         let customer = try customer(input.customerId)
         guard !customer.archived else { throw RemitError.conflict("\(customer.name) is archived; restore them to invoice them") }
@@ -131,8 +137,7 @@ extension Ledger {
         let discount = input.discount ?? .none
         let notes = (input.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard notes.count <= 2000 else { throw RemitError.invalid("notes can be 2,000 characters at most") }
-        let po = (input.poNumber ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard po.count <= 60, !po.contains(where: \.isNewline) else { throw RemitError.invalid("a purchase order number is one line of 60 characters at most") }
+        let po = try Ledger.cleanPO(input.poNumber)
         return CleanInvoice(customer: customer, issue: issue, due: due, lines: lines, po: po, discount: discount, notes: notes,
                             totals: try Totals.compute(lines: lines, discount: discount))
     }

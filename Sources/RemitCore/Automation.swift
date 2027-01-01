@@ -19,7 +19,7 @@ extension Ledger {
                         lines: lines, discount: discount, notes: r.text("notes"), active: r.bool("active"),
                         currency: r.text("currency"), generated: r.int("generated"),
                         amount: (try? Totals.compute(lines: lines, discount: discount).total) ?? 0,
-                        stoppedBecause: stopped)
+                        stoppedBecause: stopped, poNumber: r.text("po_number"))
     }
 
     private static let scheduleSelect = "SELECT s.*, c.name AS customer_name, c.currency FROM schedules s JOIN customers c ON c.id = s.customer_id"
@@ -40,7 +40,7 @@ extension Ledger {
     /// A schedule is checked as strictly as the invoices it will create. Anything an invoice would refuse is
     /// refused here, while a person is looking, and not months later when the invoice comes due overnight.
     /// `existing` is the date an edited schedule already has: leaving that alone is always allowed.
-    private func check(_ input: ScheduleInput, existing: Day? = nil) throws -> (name: String, terms: Int64, lines: String, notes: String) {
+    private func check(_ input: ScheduleInput, existing: Day? = nil) throws -> (name: String, terms: Int64, lines: String, notes: String, po: String) {
         let customer = try customer(input.customerId)
         guard !customer.archived else { throw RemitError.conflict("\(customer.name) is archived") }
         let name = input.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -67,7 +67,7 @@ extension Ledger {
         guard try Totals.compute(lines: lines, discount: input.discount ?? .none).total > 0 else {
             throw RemitError.invalid("a schedule must bill more than zero")
         }
-        return (name, terms, String(decoding: try JSONEncoder().encode(lines), as: UTF8.self), notes)
+        return (name, terms, String(decoding: try JSONEncoder().encode(lines), as: UTF8.self), notes, try Ledger.cleanPO(input.poNumber))
     }
 
     @discardableResult
@@ -77,10 +77,10 @@ extension Ledger {
             let discount = input.discount ?? .none
             let id = try db.run("""
                 INSERT INTO schedules(customer_id, name, interval, anchor, next_day, end_day, terms_days, auto_send, lines,
-                  discount_kind, discount_value, notes, active, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                  discount_kind, discount_value, notes, active, created_at, po_number) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """, [.int(input.customerId), .text(c.name), .text(input.interval), .of(input.nextDay.civil.day),
                       .of(input.nextDay), .of(input.endDay), .int(c.terms), .of(input.autoSend ?? true), .text(c.lines),
-                      .text(discount.kind), .int(discount.value), .text(c.notes), .of(input.active ?? true), .int(now)])
+                      .text(discount.kind), .int(discount.value), .text(c.notes), .of(input.active ?? true), .int(now), .text(c.po)])
             let made = try schedule(id)
             try audit("schedule.created", id: id, label: c.name, "\(made.customerName) billed \(Money.display(made.amount, currency: made.currency)) \(made.interval), starting \(made.nextDay.long)")
             return made
@@ -109,10 +109,10 @@ extension Ledger {
             }
             try db.run("""
                 UPDATE schedules SET customer_id=?, name=?, interval=?, anchor=?, next_day=?, end_day=?, terms_days=?, auto_send=?,
-                  lines=?, discount_kind=?, discount_value=?, notes=?, active=? WHERE id=?
+                  lines=?, discount_kind=?, discount_value=?, notes=?, active=?, po_number=? WHERE id=?
                 """, [.int(input.customerId), .text(c.name), .text(input.interval), .of(anchor), .of(next), .of(input.endDay),
                       .int(c.terms), .of(input.autoSend ?? existing.autoSend), .text(c.lines), .text(discount.kind),
-                      .int(discount.value), .text(c.notes), .of(input.active ?? existing.active), .int(id)])
+                      .int(discount.value), .text(c.notes), .of(input.active ?? existing.active), .text(c.po), .int(id)])
             let saved = try schedule(id)
             let describe = { (s: Schedule) in "\(s.customerName), \(Money.display(s.amount, currency: s.currency)) \(s.interval), next \(s.nextDay), \(s.active ? "active" : "paused")" }
             try audit("schedule.edited", id: id, label: saved.name, "Recurring schedule edited", before: describe(existing), after: describe(saved))
@@ -171,7 +171,7 @@ extension Ledger {
         while active, next <= today, rounds < 36 {
             let created = try createInvoice(
                 InvoiceInput(customerId: s.customerId, issueDay: next, dueDay: next.adding(days: Int(s.termsDays)),
-                             lines: s.lines, discount: s.discount, notes: s.notes),
+                             lines: s.lines, discount: s.discount, notes: s.notes, poNumber: s.poNumber),
                 scheduleId: id)
             if s.autoSend {
                 let hasEmail = !(try customer(s.customerId)).email.isEmpty

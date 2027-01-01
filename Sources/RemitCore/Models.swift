@@ -270,6 +270,8 @@ public struct Schedule: Codable, Equatable, Sendable {
     public var amount: Int64
     /// Why the schedule was stopped automatically: its invoice could not be created. Nil once someone has saved it again.
     public var stoppedBecause: String?
+    /// The customer's standing purchase order, copied onto every invoice.
+    public var poNumber: String = ""
 }
 
 public struct ScheduleInput: Codable, Sendable {
@@ -284,9 +286,11 @@ public struct ScheduleInput: Codable, Sendable {
     public var discount: Discount?
     public var notes: String?
     public var active: Bool?
+    public var poNumber: String?
     public init(customerId: Int64, name: String, interval: String, nextDay: Day, endDay: Day? = nil,
                 termsDays: Int64? = nil, autoSend: Bool? = nil, lines: [LineInput], discount: Discount? = nil,
-                notes: String? = nil, active: Bool? = nil) {
+                notes: String? = nil, active: Bool? = nil, poNumber: String? = nil) {
+        self.poNumber = poNumber
         self.customerId = customerId; self.name = name; self.interval = interval; self.nextDay = nextDay
         self.endDay = endDay; self.termsDays = termsDays; self.autoSend = autoSend; self.lines = lines
         self.discount = discount; self.notes = notes; self.active = active

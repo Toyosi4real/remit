@@ -156,10 +156,17 @@ public final class Ledger: @unchecked Sendable {
                 try db.exec("PRAGMA user_version = 7")
             }
         }
+        if version < 8 {
+            // A retainer is often covered by one standing purchase order, quoted on every invoice.
+            try db.tx {
+                try db.exec("ALTER TABLE schedules ADD COLUMN po_number TEXT NOT NULL DEFAULT ''")
+                try db.exec("PRAGMA user_version = 8")
+            }
+        }
     }
 
     /// The newest schema this build knows. A database is brought up to it when it is opened.
-    public static let schemaVersion: Int64 = 7
+    public static let schemaVersion: Int64 = 8
 
     private func createSchema() throws {
         try db.tx {

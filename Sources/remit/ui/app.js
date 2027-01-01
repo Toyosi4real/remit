@@ -765,6 +765,7 @@ async function recurring() {
     const active = h('input', { type: 'checkbox', checked: s ? s.active : true });
     const host = h('div'), discountHost = h('div', { class: 'row', style: 'grid-template-columns:minmax(0,1fr) 120px' });
     const notes = h('textarea', { rows: '3', placeholder: 'Shown on every invoice it creates. Optional.', maxlength: '2000' }, s ? s.notes : '');
+    const po = h('input', { type: 'text', maxlength: '60', placeholder: 'Optional', value: s ? s.poNumber : '' });
     const total = h('div', { class: 'muted', role: 'status' });
     let editor, discount, timer, seq = 0;
     const preview = () => { clearTimeout(timer); timer = setTimeout(async () => {
@@ -786,12 +787,12 @@ async function recurring() {
       customers.map(c => h('option', { value: c.id, selected: c.id === customer.id }, `${c.name} (${c.currency})`)));
     dialog({ title: s ? 'Edit schedule' : 'New recurring invoice', wide: true, submit: s ? 'Save changes' : 'Create schedule',
       hint: 'On each date a new invoice is created from these lines. A schedule on the 31st uses the last day of shorter months.',
-      body: [h('div', { class: 'row' }, field('Customer', pick), field('Name', name)), h('div', { class: 'row' }, field('Repeats', interval), field('Next invoice', next), field('Ends', end, 'optional'), field('Terms', terms, 'days')), host,
+      body: [h('div', { class: 'row' }, field('Customer', pick), field('Name', name), field('PO number', po, 'theirs')), h('div', { class: 'row' }, field('Repeats', interval), field('Next invoice', next), field('Ends', end, 'optional'), field('Terms', terms, 'days')), host,
         h('div', { class: 'grid two even', style: 'margin:0;align-items:start' }, field('Discount', discountHost), field('Notes', notes)), total,
         h('div', { style: 'display:flex;gap:20px;flex-wrap:wrap' }, h('label', { class: 'check' }, auto, 'Issue and email automatically'), h('label', { class: 'check' }, active, 'Active')),
         s && !s.active && s.nextDay < state.meta.today ? h('p', { class: 'muted small' }, 'Paused past its next date. Switching it on creates one invoice, for the latest date missed. To skip that one too, choose a later next invoice date.') : null],
       onSubmit: async () => {
-        const input = { customerId: customer.id, name: name.value, interval: interval.value, nextDay: next.value, endDay: end.value || undefined, termsDays: whole(terms, 'Terms'), autoSend: auto.checked, active: active.checked, lines: editor.read(), discount: discount.read(), notes: notes.value };
+        const input = { customerId: customer.id, name: name.value, interval: interval.value, nextDay: next.value, endDay: end.value || undefined, termsDays: whole(terms, 'Terms'), autoSend: auto.checked, active: active.checked, lines: editor.read(), discount: discount.read(), notes: notes.value, poNumber: po.value };
         if (!input.nextDay) throw new Error('Choose the date of the next invoice');
         if (s) await api('PUT', '/schedules/' + s.id, input); else await api('POST', '/schedules', input);
         toast(s ? 'Schedule saved' : 'Schedule created'); reload();
