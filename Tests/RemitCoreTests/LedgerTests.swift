@@ -665,6 +665,9 @@ import Testing
         w.go("2026-03-15")
         let real = try w.ledger.previewReminder(subject: "Invoice {{invoice.number}}", body: "Hi {{customer.name}}, {{amount_due}} is {{days_overdue}} days late.")
         #expect(real == ReminderPreview(subject: "Invoice \(old.number!)", body: "Hi Acme Ltd, $50.00 is 5 days late.", recipient: "ap@acme.example", invoiceNumber: old.number, sample: false))
+        // Written for three weeks late, it reads as it will then; written for before the due date, nothing is late.
+        #expect(try w.ledger.previewReminder(subject: "s", body: "{{days_overdue}}", offsetDays: 21).body == "21")
+        #expect(try w.ledger.previewReminder(subject: "s", body: "{{days_overdue}}", offsetDays: -3).body == "0")
         #expect(w.mailer.delivered.count == 2)                                 // the two invoice emails: a preview sends nothing
         #expect(failure { _ = try w.ledger.previewReminder(subject: "x", body: "{{custmer.name}}") }?.message == "unknown merge field: {{custmer.name}}")
         let api = API(ledger: w.ledger)

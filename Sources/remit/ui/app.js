@@ -952,13 +952,13 @@ async function reminders() {
     const preview = () => { clearTimeout(timer); timer = setTimeout(async () => {
       const mine = ++seq;
       try {
-        const p = await api('POST', '/reminders/preview', { subject: subject.value, body: body.value });
+        const p = await api('POST', '/reminders/preview', { subject: subject.value, body: body.value, offsetDays: offset.value.trim() && Number.isInteger(Number(offset.value)) ? Number(offset.value) : undefined });
         if (mine !== seq) return;
         shownFor.textContent = p.sample ? 'Preview, with made-up figures' : `Preview, as ${p.recipient || 'the customer'} would read it for ${p.invoiceNumber}`;
         fill(shown, h('b', {}, p.subject), '\n\n' + p.body); shown.classList.remove('error-text');
       } catch (e) { if (mine === seq) { shown.textContent = e.message; shown.classList.add('error-text'); } }
     }, 250); };
-    subject.addEventListener('input', preview); body.addEventListener('input', preview);
+    offset.addEventListener('input', preview); subject.addEventListener('input', preview); body.addEventListener('input', preview);
     chips.addEventListener('click', preview);
     preview();
     dialog({ title: r ? 'Edit reminder' : 'New reminder', wide: true, submit: r ? 'Save changes' : 'Add reminder',

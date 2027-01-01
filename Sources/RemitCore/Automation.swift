@@ -220,7 +220,8 @@ extension Ledger {
 
     /// A reminder as a customer would receive it, filled in from the invoice most in need of chasing,
     /// or from made-up figures when nothing is owed. Nothing is sent or stored.
-    public func previewReminder(subject: String, body: String) throws -> ReminderPreview {
+    /// With `offsetDays` it reads as it will on the day a rule with that timing goes out.
+    public func previewReminder(subject: String, body: String, offsetDays: Int64? = nil) throws -> ReminderPreview {
         try locked {
             let unknown = Template.unknownFields(in: subject + "\n" + body)
             guard unknown.isEmpty else {
@@ -228,15 +229,17 @@ extension Ledger {
             }
             let today = self.today
             if let row = try db.one(Ledger.invoiceSelect + " WHERE i.status = 'open' ORDER BY i.due_day, i.id LIMIT 1") {
-                let inv = invoice(from: row, today: today)
+                var inv = invoice(from: row, today: today)
+                if let offsetDays { inv.daysOverdue = max(0, offsetDays) }
                 let customer = try customer(inv.customerId)
                 let values = fields(inv, customer)
                 return ReminderPreview(subject: Template.render(subject, values), body: Template.render(body, values),
                                        recipient: customer.email, invoiceNumber: inv.number, sample: false)
             }
             let s = settings
+            let offset = min(max(offsetDays ?? 7, -60), 365)
             let values = ["customer.name": "Sample Customer", "invoice.number": s.numberPrefix + "0001", "invoice.total": Money.display(125_000, currency: s.currency),
-                          "amount_due": Money.display(125_000, currency: s.currency), "due_date": today.adding(days: -7).long, "days_overdue": "7",
+                          "amount_due": Money.display(125_000, currency: s.currency), "due_date": today.adding(days: -Int(offset)).long, "days_overdue": String(max(0, offset)),
                           "link": s.baseUrl + "/i/…", "business.name": s.businessName, "po_number": "PO-1234"]
             return ReminderPreview(subject: Template.render(subject, values), body: Template.render(body, values),
                                    recipient: "customer@example.com", invoiceNumber: nil, sample: true)
