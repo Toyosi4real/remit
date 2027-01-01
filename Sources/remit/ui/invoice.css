@@ -7,6 +7,7 @@ body.public { margin: 0; background: #f1f0ec; color: #16191d; font: 14px/1.5 ui-
 .sheet .meta { text-align: right; }
 .sheet .doc { font-size: 11.5px; letter-spacing: .14em; text-transform: uppercase; color: #61676f; font-weight: 600; }
 .sheet .no { font: 600 24px ui-serif, "New York", Georgia, serif; margin: 2px 0 8px; font-variant-numeric: tabular-nums; }
+.sheet .hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .sheet .pill { display: inline-flex; align-items: center; height: 22px; padding: 0 10px; border-radius: 99px; font-size: 12px; font-weight: 600; background: #ecebe6; color: #4a5058; }
 .sheet .pill::before { display: none; }
 .sheet .pill.good { background: #e3f1ea; color: #0b6e4f; } .sheet .pill.bad { background: #fbe6e3; color: #b3261e; }

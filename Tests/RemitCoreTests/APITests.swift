@@ -87,6 +87,12 @@ import Testing
         #expect(call(api, "POST", "/i/" + inv.token)?.status == 404)
     }
 
+    @Test func theInvoicePageHasOneHeadingThatNamesIt() throws {
+        let w = try World()
+        let page = InvoicePage.render(try w.ledger.invoice(try w.issued(try w.customer()).id), settings: w.ledger.settings)
+        #expect(page.components(separatedBy: "<h1").count == 2 && page.contains("Invoice </span>INV-0001</h1>"))
+    }
+
     @Test func aDeadLinkExplainsItselfToTheCustomer() throws {
         let w = try World()
         let inv = try w.issued(try w.customer())

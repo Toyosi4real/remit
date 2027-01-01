@@ -474,7 +474,7 @@ public enum InvoicePage {
         <link rel="stylesheet" href="/invoice.css"></head>
         <body class="public"><main class="sheet">
         <header><div><div class="biz">\(e(who.businessName))</div><div class="addr">\(block(who.businessAddress))</div><div class="addr">\(e(who.businessEmail))</div>\(who.taxNumber.isEmpty ? "" : "<div class=\"addr tax\">Tax number \(e(who.taxNumber))</div>")</div>
-        <div class="meta"><div class="doc">Invoice</div><div class="no">\(number)</div><span class="pill \(status.tone)">\(e(status.label))</span></div></header>
+        <div class="meta"><div class="doc" aria-hidden="true">Invoice</div><h1 class="no"><span class="hidden">Invoice </span>\(number)</h1><span class="pill \(status.tone)">\(e(status.label))</span></div></header>
         <section class="parties"><div><h2>Billed to</h2><div class="who">\(e(who.customerName))</div><div class="addr">\(block(who.customerAddress))</div></div>
         <div class="dates"><div><span>Issued</span><b>\(inv.issueDay.long)</b></div><div><span>Due</span><b>\(inv.dueDay.long)</b></div>\(inv.poNumber.isEmpty ? "" : "<div><span>PO number</span><b>\(e(inv.poNumber))</b></div>")</div></section>
         <table><thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Tax</th><th class="num">Amount</th></tr></thead><tbody>\(rows)</tbody></table>
