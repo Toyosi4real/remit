@@ -57,9 +57,19 @@ final class Database {
         }
     }
 
-    deinit {
+    deinit { close() }
+
+    /// Lets go of the file, after which every use throws. Files must never be deleted under an open connection: as it
+    /// closes, SQLite removes the write-ahead log by name, and that name may belong to a new database by then.
+    func close() {
         for s in cache.values { sqlite3_finalize(s) }
+        cache = [:]
         sqlite3_close(handle)
+        handle = nil
+    }
+
+    private func requireOpen() throws {
+        guard handle != nil else { throw DatabaseError(code: SQLITE_MISUSE, message: "this database has been closed") }
     }
 
     private func fail(_ code: Int32) -> DatabaseError {
@@ -67,6 +77,7 @@ final class Database {
     }
 
     func exec(_ sql: String) throws {
+        try requireOpen()
         let rc = sqlite3_exec(handle, sql, nil, nil, nil)
         guard rc == SQLITE_OK else { throw fail(rc) }
     }
@@ -91,6 +102,7 @@ final class Database {
     }
 
     private func prepare(_ sql: String, _ binds: [SQLValue]) throws -> OpaquePointer {
+        try requireOpen()
         var stmt = cache[sql]
         if stmt == nil {
             let rc = sqlite3_prepare_v2(handle, sql, -1, &stmt, nil)

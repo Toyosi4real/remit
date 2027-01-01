@@ -12,17 +12,21 @@ remit \(Remit.version): invoicing that chases its own payments
 
 Usage:
   remit serve [--port 7900] [--host 127.0.0.1] [--data ./remit-data] [--key SECRET] [--demo] [--log]
-  remit backup [--data ./remit-data] --out FILE
-  remit restore [--data ./remit-data] --from FILE
+  remit reset-password --email EMAIL [--data ./remit-data]
+  remit backup [--data ./remit-data] [--account EMAIL] --out FILE
+  remit backup [--data ./remit-data] --all --out FOLDER
+  remit restore [--data ./remit-data] [--account EMAIL] --from FILE
   remit version
 
 Options:
-  --port   Port for the console and API (default 7900)
-  --host   IPv4 address to listen on (default 127.0.0.1)
-  --data   Folder for the database (default ./remit-data)
-  --key    Require this access key for the console and API (or set REMIT_KEY)
-  --demo   Fill an empty database with seven months of sample history
-  --log    Print one line per request
+  --port     Port for the console and API (default 7900)
+  --host     IPv4 address to listen on (default 127.0.0.1)
+  --data     Folder for the accounts and their books (default ./remit-data)
+  --key      Let scripts use the API for the first account's books with this key (or set REMIT_KEY)
+  --demo     Add a “Try the demo” button that opens a sample business with seven months of history
+  --log      Print one line per request
+  --account  Whose books to copy or replace (default: the first account's)
+  --all      Copy every account and all their books to a new folder
 
 """
 
@@ -31,32 +35,87 @@ func fail(_ message: String, code: Int32) -> Never {
     exit(code)
 }
 
-/// `remit backup`: copy the books to one file, whether or not a server is running on them.
-func backup(_ args: [String]) -> Never {
-    var dataDir = "./remit-data"
-    var out: String?
+/// Reads `--name value` options for the commands that are not `serve`. Those in `flags` take no value.
+func options(_ args: [String], allowed: [String], flags: [String] = []) -> [String: String] {
+    var found: [String: String] = [:]
     var i = 0
     while i < args.count {
+        if flags.contains(args[i]) { found[args[i]] = ""; i += 1; continue }
+        guard allowed.contains(args[i]) else { fail("unknown option “\(args[i])”. Run “remit help”.", code: 2) }
         guard i + 1 < args.count else { fail("\(args[i]) needs a value", code: 2) }
-        switch args[i] {
-        case "--data": dataDir = args[i + 1]
-        case "--out": out = args[i + 1]
-        default: fail("unknown option “\(args[i])”. Run “remit help”.", code: 2)
-        }
+        found[args[i]] = args[i + 1]
         i += 2
     }
-    guard let out else { fail("backup needs --out FILE", code: 2) }
-    let source = dataDir + "/remit.sqlite"
-    guard FileManager.default.fileExists(atPath: source) else { fail("there is no database in \(dataDir)", code: 1) }
+    return found
+}
+
+/// The accounts in a data folder that must already have some.
+func openAccounts(_ dataDir: String) throws -> Accounts {
+    guard FileManager.default.fileExists(atPath: dataDir + "/accounts.sqlite") else { fail("there are no accounts in \(dataDir)", code: 1) }
+    return try Accounts(dataDirectory: dataDir)
+}
+
+/// `remit backup`: copy one account's books to a file, or everything to a folder, whether or not a server is running on them.
+func backup(_ args: [String]) -> Never {
+    let given = options(args, allowed: ["--data", "--out", "--account"], flags: ["--all"])
+    let dataDir = given["--data"] ?? "./remit-data"
+    guard let out = given["--out"] else { fail("backup needs --out", code: 2) }
     do {
-        let invoices = try Ledger.backup(from: source, to: out)
+        if given["--all"] != nil {
+            guard given["--account"] == nil else { fail("--all and --account do not go together", code: 2) }
+            let count = try openAccounts(dataDir).copyEverything(to: out)
+            print("remit: every account and \(count) set\(count == 1 ? "" : "s") of books copied to \(out); start a server on it with --data")
+            exit(0)
+        }
+        let folder = try given["--account"].map { try openAccounts(dataDir).booksFolder(email: $0) } ?? dataDir
+        guard FileManager.default.fileExists(atPath: folder + "/remit.sqlite") else { fail("there is no database in \(folder)", code: 1) }
+        let invoices = try Ledger.backup(from: folder + "/remit.sqlite", to: out)
         let size = ((try? FileManager.default.attributesOfItem(atPath: out))?[.size] as? NSNumber)?.intValue ?? 0
         print("remit: \(invoices) invoices copied to \(out) (\(size / 1024) KB)")
+        if given["--account"] == nil, FileManager.default.fileExists(atPath: dataDir + "/accounts.sqlite") {
+            let others = try openAccounts(dataDir).othersCount()
+            if others > 0 { print("remit: these are the first account's books only; \(others) other account\(others == 1 ? " has" : "s have") books of their own, which --all copies too") }
+        }
         exit(0)
     } catch let error as RemitError {
         fail(error.message, code: 1)
     } catch {
         fail("backup failed: \(error)", code: 1)
+    }
+}
+
+/// Asks for a password without showing it, or reads a line from whatever is piped in.
+func readPassword(_ prompt: String) -> String {
+    guard isatty(STDIN_FILENO) == 1 else { return readLine() ?? "" }
+    FileHandle.standardError.write(Data(prompt.utf8))
+    var before = termios()
+    tcgetattr(STDIN_FILENO, &before)
+    var quiet = before
+    quiet.c_lflag &= ~tcflag_t(ECHO)
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &quiet)
+    defer {
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &before)
+        FileHandle.standardError.write(Data("\n".utf8))
+    }
+    return readLine() ?? ""
+}
+
+/// `remit reset-password`: there is no email to send a link in, so whoever runs the server sets a new password by hand.
+func resetPassword(_ args: [String]) -> Never {
+    let given = options(args, allowed: ["--data", "--email"])
+    guard let email = given["--email"] else { fail("reset-password needs --email EMAIL", code: 2) }
+    do {
+        let accounts = try openAccounts(given["--data"] ?? "./remit-data")
+        _ = try accounts.booksFolder(email: email)            // no such account is said before anything is typed
+        let password = readPassword("New password for \(email): ")
+        if isatty(STDIN_FILENO) == 1, readPassword("The same again: ") != password { fail("the two did not match; nothing was changed", code: 1) }
+        try accounts.resetPassword(email: email, to: password)
+        print("remit: \(email) has a new password and has been signed out everywhere")
+        exit(0)
+    } catch let error as RemitError {
+        fail(error.message, code: 1)
+    } catch {
+        fail("the password could not be reset: \(error)", code: 1)
     }
 }
 
@@ -70,31 +129,35 @@ func lockFolder(_ dataDir: String) {
 
 /// `remit restore`: put a backup in place of the books, keeping a copy of what was there.
 func restore(_ args: [String]) -> Never {
-    var dataDir = "./remit-data"
-    var source: String?
-    var i = 0
-    while i < args.count {
-        guard i + 1 < args.count else { fail("\(args[i]) needs a value", code: 2) }
-        switch args[i] {
-        case "--data": dataDir = args[i + 1]
-        case "--from": source = args[i + 1]
-        default: fail("unknown option “\(args[i])”. Run “remit help”.", code: 2)
-        }
-        i += 2
-    }
-    guard let source else { fail("restore needs --from FILE", code: 2) }
+    let given = options(args, allowed: ["--data", "--from", "--account"])
+    let dataDir = given["--data"] ?? "./remit-data"
+    guard let source = given["--from"] else { fail("restore needs --from FILE", code: 2) }
     do {
         try FileManager.default.createDirectory(atPath: dataDir, withIntermediateDirectories: true)
         lockFolder(dataDir)
-        let kept = try Ledger.restore(from: source, into: dataDir)
-        print("remit: \(source) is now the books in \(dataDir)")
-        if let kept { print("remit: what was there before is kept as \(dataDir)/backups/\(kept)") }
+        let folder = try given["--account"].map { try openAccounts(dataDir).booksFolder(email: $0) } ?? dataDir
+        let kept = try Ledger.restore(from: source, into: folder)
+        print("remit: \(source) is now the books in \(folder)")
+        if let kept { print("remit: what was there before is kept as \(folder)/backups/\(kept)") }
         exit(0)
     } catch let error as RemitError {
         fail(error.message, code: 1)
     } catch {
         fail("restore failed: \(error)", code: 1)
     }
+}
+
+/// How many accounts the open files this process is allowed will stretch to. Each keeps three open, and a fourth during a backup.
+func roomForAccounts() -> Int {
+    #if canImport(Darwin)
+    // The shell's default on macOS is 256. Linux allows more to begin with, and `ulimit -n` or the service's own setting raises it.
+    var limit = rlimit()
+    if getrlimit(RLIMIT_NOFILE, &limit) == 0, limit.rlim_cur < 10_240 {
+        limit.rlim_cur = min(10_240, limit.rlim_max)
+        setrlimit(RLIMIT_NOFILE, &limit)
+    }
+    #endif
+    return max(1, (sysconf(Int32(_SC_OPEN_MAX)) - 200) / 4)
 }
 
 func run() -> Never {
@@ -118,6 +181,8 @@ func run() -> Never {
         backup(args)
     case "restore":
         restore(args)
+    case "reset-password":
+        resetPassword(args)
     default:
         fail("unknown command “\(command)”. Run “remit help”.", code: 2)
     }
@@ -160,7 +225,7 @@ func run() -> Never {
         key = fromEnvironment
     }
 
-    // The key is the only thing between the network and the books, so it has to be too long to guess.
+    // The key opens the first account's books to whoever has it, so it has to be too long to guess.
     if let key, key.count < 16 {
         fail("the access key must be at least 16 characters; try: openssl rand -hex 16", code: 2)
     }
@@ -168,11 +233,6 @@ func run() -> Never {
     // It travels in a header, where browsers send nothing but plain characters and spaces at the ends are dropped.
     if let key, !key.utf8.allSatisfy({ $0 > 32 && $0 < 127 }) {
         fail("the access key can only have letters, digits and symbols from an English keyboard, with no spaces", code: 2)
-    }
-
-    // Anyone who can reach the port can read every invoice, so an open address needs a key.
-    if !HostGuard.isLoopback(host), key == nil {
-        fail("refusing to listen on \(host) without an access key: pass --key or set REMIT_KEY", code: 2)
     }
 
     signal(SIGPIPE, SIG_IGN)
@@ -193,31 +253,32 @@ func run() -> Never {
         chmod(dataDir + "/" + name, 0o600)
     }
 
-    let ledger: Ledger
+    let accounts: Accounts
     do {
-        if let kept = try Ledger.backUpBeforeUpgrade(path: dataDir + "/remit.sqlite", in: dataDir + "/backups") {
-            print("remit: these books were made by an older version; a copy from before the upgrade is in \(dataDir)/backups/\(kept)")
-        }
-        ledger = try Ledger(path: dataDir + "/remit.sqlite")
-        if demo, try ledger.customers(includeArchived: true).isEmpty {
-            try Demo.seed(ledger)
-            print("remit: demo data created")
-        }
-        var s = ledger.settings
-        if let address = s.addressToFollow(host: host, port: port) {
-            s.baseUrl = address
-            try ledger.updateSettings(s)
-        }
-        let first = try ledger.tick()
-        if first != TickResult() {
-            print("remit: caught up: \(first.invoicesGenerated) recurring invoices, \(first.remindersSent) reminders sent")
-        }
+        accounts = try Accounts(dataDirectory: dataDir, capacity: roomForAccounts(), address: (host, port))
+        try accounts.open(keyed: key != nil, demo: demo) { print("remit: \($0)") }
     } catch {
         fail("cannot open the database in \(dataDir): \(error)", code: 1)
     }
+    // Books that belong to nobody go to the first person to sign up. On this machine that is its owner; on a network it
+    // could be anyone.
+    if !HostGuard.isLoopback(host), key == nil, accounts.hasUnclaimedBooks {
+        fail("the books in \(dataDir) belong to no account yet, and on \(host) whoever signed up first would get them: "
+            + "start once without --host and sign up, or pass --key or set REMIT_KEY so that only someone with the key can", code: 2)
+    }
+    var first = TickResult()
+    for (ledger, _) in accounts.allBooks() {
+        do {
+            let done = try ledger.tick()
+            first.invoicesGenerated += done.invoicesGenerated
+            first.remindersSent += done.remindersSent
+        } catch { FileHandle.standardError.write(Data("remit: catching up failed for one account: \(error)\n".utf8)) }
+    }
+    if first != TickResult() {
+        print("remit: caught up: \(first.invoicesGenerated) recurring invoices, \(first.remindersSent) reminders sent")
+    }
 
-    let api = API(ledger: ledger, key: key, demo: demo,
-                  server: ServerInfo(dataDirectory: dataDir, host: host, port: port, requestLog: logRequests))
+    let site = Site(accounts: accounts, key: key, server: ServerInfo(host: host, port: port, requestLog: logRequests))
     let assets: [String: (type: String, bytes: [UInt8])] = [
         "/": ("text/html; charset=utf-8", PackageResources.index_html),
         "/app.js": ("text/javascript; charset=utf-8", PackageResources.app_js),
@@ -233,7 +294,7 @@ func run() -> Never {
         guard HostGuard.allows(header: request.headers["host"], boundTo: boundHost) else {
             return HTTPResponse(status: 403, contentType: "text/plain; charset=utf-8", body: Data("this server only answers to localhost\n".utf8))
         }
-        if let response = api.handle(request) { return response }
+        if let response = site.handle(request) { return response }
         guard request.method == "GET" || request.method == "HEAD" else {
             return HTTPResponse(status: 405, contentType: "text/plain; charset=utf-8", body: Data("method not allowed\n".utf8))
         }
@@ -248,7 +309,7 @@ func run() -> Never {
         if ETag.matches(request.headers["if-none-match"], tag) {
             return HTTPResponse(status: 304, contentType: asset.type, body: Data(), headers: ["ETag": tag, "Cache-Control": "no-cache"])
         }
-        return HTTPResponse(status: 200, contentType: asset.type, body: body, headers: ["ETag": tag, "Cache-Control": "no-cache", "Content-Security-Policy": API.contentPolicy, "Referrer-Policy": "no-referrer"])
+        return HTTPResponse(status: 200, contentType: asset.type, body: body, headers: ["ETag": tag, "Cache-Control": "no-cache", "Content-Security-Policy": Site.contentPolicy, "Referrer-Policy": "no-referrer"])
     }
     let logging = logRequests
     let answer: Server.Handler = { request in
@@ -261,20 +322,23 @@ func run() -> Never {
         return response
     }
 
-    // Recurring invoices and reminders run once a minute for as long as the server is up, and the day's backup with them.
-    let backupFolder = dataDir + "/backups"
+    // Recurring invoices and reminders run once a minute for as long as the server is up, and the day's backup with them:
+    // one account's books after another's, each in a transaction of its own, so a failure in one stops none of the rest.
     let ticker = Thread {
-        var nextBackupTry = Date.distantPast
+        var nextBackupTry: [ObjectIdentifier: Date] = [:]
         while true {
-            if Date() >= nextBackupTry {
-                do { try ledger.takeDailyBackup(in: backupFolder) } catch {
-                    nextBackupTry = Date().addingTimeInterval(3600)       // a full disk is not worth a complaint every minute
+            for (ledger, folder) in accounts.allBooks() {
+                guard let folder, Date() >= nextBackupTry[ObjectIdentifier(ledger)] ?? .distantPast else { continue }
+                do { try ledger.takeDailyBackup(in: folder) } catch {
+                    nextBackupTry[ObjectIdentifier(ledger)] = Date().addingTimeInterval(3600)       // a full disk is not worth a complaint every minute
                     FileHandle.standardError.write(Data("remit: the daily backup failed and will be tried again in an hour: \(error)\n".utf8))
                 }
             }
             Thread.sleep(forTimeInterval: 60)
-            do { try ledger.tick() } catch {
-                FileHandle.standardError.write(Data("remit: background run failed: \(error)\n".utf8))
+            for (ledger, _) in accounts.allBooks() {
+                do { try ledger.tick() } catch {
+                    FileHandle.standardError.write(Data("remit: background run failed: \(error)\n".utf8))
+                }
             }
         }
     }
@@ -294,7 +358,10 @@ func run() -> Never {
         return source
     }
 
-    print("remit: console at http://\(host):\(port)\(key == nil ? "" : " (access key required)")")
+    print("remit: console at http://\(host):\(port)\(accounts.isEmpty ? " (open it to create the first account)" : "")")
+    if accounts.hasUnclaimedBooks, FileManager.default.fileExists(atPath: dataDir + "/remit.sqlite") {
+        print("remit: the books in \(dataDir) go to " + (key == nil ? "the first account created" : "the account created with the access key"))
+    }
     print("remit: data in \(dataDir)")
     fflush(nil)     // the address is visible at once even when output goes to a file
     server.run(answer)

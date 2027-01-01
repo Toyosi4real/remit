@@ -32,6 +32,9 @@ public final class Ledger: @unchecked Sendable {
         try migrate()
     }
 
+    /// Closes the books for good, once whatever is using them has finished. Anything asked of them afterwards fails.
+    func close() { locked { db.close() } }
+
     var now: Int64 { nowOverride ?? clock.now() }
     public var today: Day { Day.at(now, zone: settings.timezone) }
 

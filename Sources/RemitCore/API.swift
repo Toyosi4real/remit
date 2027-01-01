@@ -7,8 +7,10 @@ public struct HTTPRequest: Sendable {
     /// Header names in lower case.
     public var headers: [String: String]
     public var body: Data
-    public init(method: String, path: String, query: [String: String] = [:], headers: [String: String] = [:], body: Data = Data()) {
-        self.method = method; self.path = path; self.query = query; self.headers = headers; self.body = body
+    /// The address the connection came from.
+    public var peer: String
+    public init(method: String, path: String, query: [String: String] = [:], headers: [String: String] = [:], body: Data = Data(), peer: String = "") {
+        self.method = method; self.path = path; self.query = query; self.headers = headers; self.body = body; self.peer = peer
     }
 }
 
@@ -42,7 +44,11 @@ public enum HostGuard {
     /// header and are not affected.
     public static func isForged(method: String, headers: [String: String]) -> Bool {
         if method == "GET" || method == "HEAD" { return false }
-        if let site = headers["sec-fetch-site"], site != "same-origin", site != "none" { return true }
+        if let site = headers["sec-fetch-site"] {
+            // The browser's own word, which no page can forge. It also holds behind a proxy that changes the Host header.
+            if site == "same-origin" { return false }
+            if site != "none" { return true }
+        }
         guard let origin = headers["origin"]?.lowercased() else { return false }
         guard let host = headers["host"]?.lowercased() else { return true }
         return origin != "http://" + host && origin != "https://" + host
@@ -80,17 +86,19 @@ public enum ETag {
     }
 }
 
-/// The HTTP surface, as a plain function from request to response so it can be tested without a socket.
-public final class API: Sendable {
-    public let ledger: Ledger
-    private let key: String?
-    private let demo: Bool
+/// What one set of books answers over HTTP, as a plain function from request to response so it can be tested without a socket.
+///
+/// It holds one ledger and no way to reach another. Who may use it is settled before it is made, by `Site`, which is why
+/// nothing outside this module can make one.
+final class API: Sendable {
+    let ledger: Ledger
+    private let keyed: Bool
     private let server: ServerInfo
 
-    public init(ledger: Ledger, key: String? = nil, demo: Bool = false, server: ServerInfo = ServerInfo()) {
+    /// `keyed` says that the server's access key opens these books.
+    init(ledger: Ledger, keyed: Bool = false, server: ServerInfo = ServerInfo()) {
         self.ledger = ledger
-        self.key = key
-        self.demo = demo
+        self.keyed = keyed
         self.server = server
     }
 
@@ -103,21 +111,22 @@ public final class API: Sendable {
     }
 
     private var security: SecurityStatus {
-        SecurityStatus(accessKey: key != nil, host: server.host, port: server.port, loopbackOnly: HostGuard.isLoopback(server.host),
+        SecurityStatus(accessKey: keyed, host: server.host, port: server.port, loopbackOnly: HostGuard.isLoopback(server.host),
                        contentPolicy: API.contentPolicy, requestLog: server.requestLog, emailSimulated: ledger.emailIsSimulated)
     }
 
     /// Pages may load only this server's own files and run no inline script, so text a customer typed
     /// could not become code even if an escaping bug slipped through.
-    public static let contentPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    static let contentPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
         + "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
-    private struct Message: Codable { var error: String }
-    private struct Done: Codable { var ok = true; var result: String? }
-    private struct Meta: Codable { var version: String; var demo: Bool; var mergeFields: [String]; var locked: Bool; var today: Day; var business: String
-        /// Deposits waiting for a person. Left out for a caller who has not shown the key.
-        var toReview: Int64?
+    struct Message: Codable {
+        var error: String
+        /// The field of a form the error is about, when it is about one.
+        var field: String?
+        var retryAfter: Int64?
     }
+    private struct Done: Codable { var ok = true; var result: String? }
     private struct Overview: Codable {
         var summary: Summary; var cash: [CashMonth]; var aging: AgingRow; var forecast: Forecast
         var attention: [Invoice]; var activity: [Event]; var business: String
@@ -138,22 +147,18 @@ public final class API: Sendable {
     }
     private struct Reminders: Codable { var rules: [ReminderRule]; var outbox: [OutboxMessage]; var mergeFields: [String] }
 
-    private func json<T: Encodable>(_ value: T, status: Int = 200) -> HTTPResponse {
+    static func json<T: Encodable>(_ value: T, status: Int = 200) -> HTTPResponse {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let data = (try? encoder.encode(value)) ?? Data("{\"error\":\"could not encode the response\"}".utf8)
         return HTTPResponse(status: status, contentType: "application/json; charset=utf-8", body: data, headers: ["Cache-Control": "no-store"])
     }
 
-    private func invoicePage(_ html: String, status: Int = 200) -> HTTPResponse {
-        HTTPResponse(status: status, contentType: "text/html; charset=utf-8", body: Data(html.utf8),
-                     headers: ["Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer",
-                               "Content-Security-Policy": API.contentPolicy])
-    }
+    private func json<T: Encodable>(_ value: T, status: Int = 200) -> HTTPResponse { API.json(value, status: status) }
 
-    private func fail(_ status: Int, _ message: String) -> HTTPResponse { json(Message(error: message), status: status) }
+    private func decode<T: Decodable>(_ type: T.Type, _ req: HTTPRequest) throws -> T { try API.decode(type, req) }
 
-    private func decode<T: Decodable>(_ type: T.Type, _ req: HTTPRequest) throws -> T {
+    static func decode<T: Decodable>(_ type: T.Type, _ req: HTTPRequest) throws -> T {
         guard !req.body.isEmpty else { throw RemitError.invalid("the request has no body") }
         do { return try JSONDecoder().decode(type, from: req.body) } catch let e as RemitError { throw e } catch let e as DecodingError {
             // "lines[1].unitMinor": where in the body the problem is, written as the caller would write it.
@@ -172,56 +177,28 @@ public final class API: Sendable {
         }
     }
 
-    private static func same(_ a: String, _ b: String) -> Bool {
-        let x = Array(a.utf8), y = Array(b.utf8)
-        var diff = UInt8(x.count == y.count ? 0 : 1)
-        for i in 0..<max(x.count, y.count) { diff |= (i < x.count ? x[i] : 0) ^ (i < y.count ? y[i] : 0) }
-        return diff == 0
-    }
-
-    private func authorised(_ req: HTTPRequest) -> Bool {
-        guard let key, let given = req.headers["authorization"], given.hasPrefix("Bearer ") else { return false }
-        return API.same(String(given.dropFirst(7)), key)
-    }
-
-    /// Nil means "not mine": the caller serves the console's own files.
-    public func handle(_ req: HTTPRequest) -> HTTPResponse? {
-        let parts = req.path.split(separator: "/").map(String.init)
-        if parts == ["healthz"] {
-            // Open even when a key is set: it says nothing about the books, only whether the server is well.
-            let health = ledger.health()
-            return json(health, status: health.ok ? 200 : 503)
-        }
-        guard let first = parts.first, first == "api" || first == "i" else { return nil }
-        do {
-            if first == "i" {
-                guard parts.count == 2, req.method == "GET" || req.method == "HEAD" else { return invoicePage(InvoicePage.notFound, status: 404) }
-                // HEAD is how mail scanners and chat apps test a link. It must find the page, but nobody has read it.
-                do {
-                    let detail = try ledger.publicInvoice(token: parts[1], opened: req.method == "GET")
-                    return invoicePage(InvoicePage.render(detail, settings: ledger.settings))
-                } catch let e as RemitError where e.kind == .notFound { return invoicePage(InvoicePage.notFound, status: 404) }
-            }
-            let route = Array(parts.dropFirst())
-            if route == ["meta"], req.method == "GET" || req.method == "HEAD" {
-                let known = key == nil || authorised(req)
-                return json(Meta(version: Remit.version, demo: demo, mergeFields: Template.fields, locked: key != nil, today: ledger.today, business: key == nil ? ledger.settings.businessName : "",
-                                 toReview: known ? try ledger.depositsToReview() : nil))
-            }
-            if key != nil {
-                guard authorised(req) else { return fail(401, "an access key is required") }
-            } else if HostGuard.isForged(method: req.method, headers: req.headers) {
-                // With a key set the key itself settles it: another site cannot know it.
-                return fail(403, "changes can only be made from the console itself, not from a page on another site")
-            }
-            // Everything a request changes is credited to the person at the console.
-            // HEAD asks for what GET would say; the server leaves the body out.
-            return try ledger.acting(as: "console") { try dispatch(req.method == "HEAD" ? "GET" : req.method, route, req) }
+    /// Runs `body` and turns whatever goes wrong in it into an answer.
+    static func answering(_ req: HTTPRequest, _ body: () throws -> HTTPResponse) -> HTTPResponse {
+        do { return try body() } catch let e as Refusal {
+            var response = json(Message(error: e.message, field: e.field, retryAfter: e.retryAfter), status: e.status)
+            if let seconds = e.retryAfter { response.headers["Retry-After"] = String(seconds) }
+            return response
         } catch let e as RemitError {
-            return fail(e.kind == .invalid ? 400 : e.kind == .notFound ? 404 : 409, e.message)
+            return json(Message(error: e.message), status: e.kind == .invalid ? 400 : e.kind == .notFound ? 404 : 409)
         } catch {
             FileHandle.standardError.write(Data("remit: \(LogLine.clean(req.method)) \(LogLine.path(req.path)) failed: \(error)\n".utf8))
-            return fail(500, "something went wrong on the server")
+            return json(Message(error: "something went wrong on the server"), status: 500)
+        }
+    }
+
+    /// Nil for anything that is not under /api.
+    func handle(_ req: HTTPRequest) -> HTTPResponse? {
+        let parts = req.path.split(separator: "/").map(String.init)
+        guard parts.first == "api" else { return nil }
+        // Everything a request changes is credited to the person at the console.
+        // HEAD asks for what GET would say; the server leaves the body out.
+        return API.answering(req) {
+            try ledger.acting(as: "console") { try dispatch(req.method == "HEAD" ? "GET" : req.method, Array(parts.dropFirst()), req) }
         }
     }
 
@@ -356,7 +333,9 @@ public final class API: Sendable {
             }
 
         case ("GET", 1, "admin"):
-            return json(Admin(data: try ledger.dataStatus(), backups: backupFolder.map(Ledger.backups) ?? [], backupFolder: backupFolder,
+            return json(Admin(data: try ledger.dataStatus(), backups: backupFolder.map(Ledger.backups) ?? [], 
+                              // Where files are on the machine is for whoever is at the machine.
+                              backupFolder: backupFolder.map { HostGuard.isLoopback(server.host) ? $0 : "backups" },
                               automation: try ledger.automationStatus(), security: security))
         case ("POST", 2, "admin") where r[1] == "integrity": return json(try ledger.integrityCheck())
         case ("POST", 3, "admin") where r[1] == "reminders" && (r[2] == "pause" || r[2] == "resume"):

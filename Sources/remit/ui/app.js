@@ -1,7 +1,7 @@
 'use strict';
 /* Remit console. Plain DOM, no framework: every value from the server goes in as a text node, never as markup. */
 
-const state = { meta: null, key: localStorage.getItem('remit-key') || '', currency: null, customers: null };
+const state = { meta: null, currency: null, customers: null };
 const ZERO = new Set(['BIF','CLP','DJF','GNF','ISK','JPY','KMF','KRW','PYG','RWF','UGX','VND','VUV','XAF','XOF','XPF']);
 const THREE = new Set(['BHD','IQD','JOD','KWD','LYD','OMR','TND']);
 const exponent = c => ZERO.has(c) ? 0 : THREE.has(c) ? 3 : 2;
@@ -47,6 +47,7 @@ const ICONS = {
   sun: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.300l1.4-1.4',
   trash: 'M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13', send: 'M21 3L10 14 M21 3l-7 18-4-7-7-4z', link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1 M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
   down: 'M12 4v12 M6 11l6 6 6-6 M4 21h16', edit: 'M4 20h4L19 9l-4-4L4 16z',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 20.5a8 8 0 0 1 16 0',
   shield: 'M12 3l8 3v6c0 4.6-3.3 8-8 9-4.7-1-8-4.4-8-9V6z M9 12l2 2 4-4',
 };
 /** Replaces an element's children; like h(), it accepts nested arrays and skips empty values. */
@@ -115,19 +116,21 @@ const pill = st => h('span', { class: 'pill ' + (STATES[st] || ['', ''])[1] }, (
 /** Ends the reads of a page that has been left, so its answer cannot arrive late and be drawn over the next one. */
 let pageLoad = new AbortController();
 const LEFT = -1;
-class ApiError extends Error { constructor(message, status) { super(message); this.status = status; } }
+class ApiError extends Error { constructor(message, status, field) { super(message); this.status = status; this.field = field; } }
+/** Says whose page this is. If somebody else has signed in from another tab since, the server refuses instead of taking the
+ *  numbers on this page for theirs. */
+const whose = () => state.meta?.account ? { 'X-Remit-Account': state.meta.account.id } : {};
 async function api(method, path, body) {
-  const headers = {};
-  if (state.key) headers.Authorization = 'Bearer ' + state.key;
+  const headers = whose();
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const signal = method === 'GET' ? pageLoad.signal : undefined;
   let res;
   try { res = await fetch('/api' + path, { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) }); }
   catch { if (signal && signal.aborted) throw new ApiError('', LEFT); throw new ApiError('Cannot reach the server. Is remit still running?', 0); }
-  if (res.status === 401) { showGate(); throw new ApiError('An access key is required', 401); }
+  if (res.status === 401) { signedOut(); throw new ApiError('Sign in first', 401); }
   const type = res.headers.get('content-type') || '';
   const data = await (type.includes('json') ? res.json() : res.text()).catch(() => { throw new ApiError(signal && signal.aborted ? '' : 'The answer from the server was cut short', signal && signal.aborted ? LEFT : 0); });
-  if (!res.ok) throw new ApiError((data && data.error) || 'The request failed', res.status);
+  if (!res.ok) throw new ApiError((data && data.error) || 'The request failed', res.status, data && data.field);
   return data;
 }
 const get = path => api('GET', path);
@@ -213,7 +216,7 @@ function drawTabs(host, items, current, choose) {
 // ---------- shell ----------
 const NAV = [
   ['', 'Overview', 'home'], ['invoices', 'Invoices', 'doc'], ['customers', 'Customers', 'users'], ['recurring', 'Recurring', 'repeat'],
-  null, ['bank', 'Bank', 'bank'], ['reminders', 'Reminders', 'bell'], ['reports', 'Reports', 'chart'], null, ['settings', 'Settings', 'gear'], ['admin', 'Admin', 'shield'],
+  null, ['bank', 'Bank', 'bank'], ['reminders', 'Reminders', 'bell'], ['reports', 'Reports', 'chart'], null, ['settings', 'Settings', 'gear'], ['admin', 'Admin', 'shield'], ['account', 'Account', 'user'],
 ];
 function shell(section, content) {
   const side = h('aside', { class: 'side' },
@@ -222,7 +225,7 @@ function shell(section, content) {
       h('a', { href: '#/' + n[0], 'aria-current': n[0] === section ? 'page' : null }, icon(n[2]), n[1],
         n[0] === 'bank' && state.bankCount ? h('span', { class: 'count', title: 'Deposits to review' }, state.bankCount) : null))),
     h('div', { class: 'foot' }, h('span', {}, 'v' + state.meta.version),
-      state.meta.locked ? h('button', { class: 'linkish', title: 'Forget the access key in this browser', onclick: () => { state.key = ''; localStorage.removeItem('remit-key'); navId++; showGate(); } }, 'Lock') : null,
+      h('button', { class: 'linkish', onclick: signOut }, 'Sign out'),
       h('button', { class: 'icon-btn', 'aria-label': 'Switch between light and dark', title: 'Light or dark', onclick: () => {
         const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
         document.documentElement.dataset.theme = next;
@@ -247,24 +250,161 @@ function currencyPicker(currencies) {
   return h('select', { 'aria-label': 'Currency', style: 'width:auto', onchange: e => { state.currency = e.target.value; route(); } },
     currencies.map(c => h('option', { value: c, selected: c === state.currency }, c)));
 }
-function showGate() {
-  const input = h('input', { type: 'password', placeholder: 'Access key', autocomplete: 'current-password', 'aria-label': 'Access key' });
+
+// ---------- signing in ----------
+let fields = 0;
+/** A labelled field whose hint and error are read out with it. `fail` shows an error under it; typing again clears it. */
+function formField(label, attrs, hint) {
+  const id = 'field-' + (++fields);
+  const error = h('p', { class: 'error-text small', id: id + '-error', role: 'alert' });
+  const input = h('input', { id, 'aria-describedby': `${id}-error${hint ? ` ${id}-hint` : ''}`, ...attrs });
+  const fail = message => { error.textContent = message; message ? input.setAttribute('aria-invalid', 'true') : input.removeAttribute('aria-invalid'); };
+  input.addEventListener('input', () => fail(''));
+  let box = input;
+  if (attrs.type === 'password') {
+    const show = h('button', { class: 'reveal', type: 'button', 'aria-label': 'Show password', 'aria-pressed': 'false', 'aria-controls': id, onclick: () => {
+      const on = input.type === 'password';
+      input.type = on ? 'text' : 'password';
+      show.setAttribute('aria-pressed', String(on));
+      show.textContent = on ? 'Hide' : 'Show';
+    } }, 'Show');
+    box = h('div', { class: 'secret' }, input, show);
+  }
+  return { input, fail, el: h('div', { class: 'field' }, h('label', { for: id }, label), box, hint ? h('p', { class: 'hint', id: id + '-hint' }, hint) : null, error) };
+}
+const sentence = text => text.charAt(0).toUpperCase() + text.slice(1);
+/** A form of such fields. An error about one of them appears under it and takes the focus there; any other goes above the button. */
+function accountForm({ inputs, submit, danger, send, before, after }) {
   const error = h('p', { class: 'error-text', role: 'alert' });
+  const ok = h('button', { class: 'btn ' + (danger ? 'danger' : 'primary'), type: 'submit' }, submit);
+  return h('form', { class: 'stack', novalidate: true, method: 'post', onsubmit: async e => {
+    e.preventDefault();
+    if (ok.getAttribute('aria-busy') === 'true') return;
+    error.textContent = '';
+    Object.values(inputs).forEach(f => f.fail(''));
+    ok.setAttribute('aria-busy', 'true');
+    try { await send(Object.fromEntries(Object.entries(inputs).map(([k, f]) => [k, f.input.value]))); }
+    catch (err) {
+      const f = inputs[err.field];
+      if (f) { f.fail(sentence(err.message)); f.input.focus(); } else if (err.status !== LEFT) error.textContent = sentence(err.message);
+    }
+    ok.removeAttribute('aria-busy');
+  } }, before, Object.values(inputs).map(f => f.el), error, h('div', { class: 'submit' }, ok), after);
+}
+/** Like api(), for the requests that decide who is signed in: there a 401 is an answer to show, not a reason to start over. */
+async function authenticate(path, body, key) {
+  let res;
+  try { res = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) }, body: JSON.stringify(body || {}) }); }
+  catch { throw new ApiError('Cannot reach the server. Is remit still running?', 0); }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError((data && data.error) || 'The request failed', res.status, key && res.status === 401 ? 'key' : data && data.field);
+  return data;
+}
+/** Starts the console afresh, so nothing the last person loaded is left in this page. */
+function restart(hash) {
+  unsaved = null;
+  if (hash != null) history.replaceState(null, '', hash);
+  location.reload();
+}
+async function signOut() { if (await act(() => authenticate('signout'))) restart('#/'); }
+
+/** Called when the server no longer knows this browser: the session ended, or another tab changed it. */
+async function signedOut() {
+  navId++;
+  const was = state.meta?.account;
+  state.meta = null;
+  const meta = await fetch('/api/meta').then(r => r.json()).catch(() => ({}));
+  if (meta.account) restart(was && was.id !== meta.account.id ? '#/' : null);
+  else welcome(meta, was ? 'You have been signed out. Sign in to carry on where you were.' : null);
+}
+
+/** What someone without a session sees: signing in, or signing up when nobody here has an account yet. */
+function welcome(meta, notice) {
   document.querySelectorAll('dialog[open]').forEach(d => d.close());
   unsaved = null;
-  document.getElementById('app').replaceChildren(h('div', { class: 'gate' }, h('form', { class: 'card stack', onsubmit: async e => {
-    e.preventDefault();
-    state.key = input.value;
-    try {
-      const res = await fetch('/api/settings', { headers: { Authorization: 'Bearer ' + state.key } });
-      if (!res.ok) { error.textContent = 'That key was not accepted.'; return; }
-      localStorage.setItem('remit-key', state.key);
-      start();
-    } catch { error.textContent = 'Cannot reach the server.'; }
-  } }, h('div', { class: 'brand', style: 'padding:0' }, h('span', { class: 'mark' }, 'R'), h('b', {}, 'Remit')),
-    h('p', { class: 'muted' }, 'This console is locked. Enter the access key the server was started with.'), input, error,
-    h('button', { class: 'btn primary', type: 'submit' }, 'Unlock'))));
-  input.focus();
+  const asked = /^#\/sign(in|up)$/.exec(location.hash);
+  const done = () => { localStorage.removeItem('remit-key'); restart(asked ? '#/' : null); };
+  const emailField = () => formField('Email', { type: 'email', name: 'email', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false' });
+  const draw = (signUp, arrived) => {
+    let form;
+    if (signUp) {
+      const inputs = {
+        name: formField('Name', { type: 'text', name: 'name', autocomplete: 'name' }, 'You or your business. It heads your invoices until you change it.'),
+        email: emailField(),
+        password: formField('Password', { type: 'password', name: 'password', autocomplete: 'new-password' }, 'At least 10 characters'),
+      };
+      // Kept by this browser from when the key was how the console was opened.
+      const held = localStorage.getItem('remit-key') || '';
+      const key = formField('Access key', { type: 'password', name: 'access-key', autocomplete: 'off', value: held }, 'The one this server was started with. The books it opens become yours.');
+      form = accountForm({ inputs, submit: 'Create account',
+        before: meta.claim === 'first' ? h('p', { class: 'note' }, 'This server already holds books from before there were accounts. They go to the account you create now.') : null,
+        send: async v => {
+          const given = meta.claim === 'key' ? key.input.value.trim() : '';
+          try { await authenticate('signup', v, given); } catch (e) {
+            if (e.field !== 'key') throw e;
+            key.el.closest('details').open = true; key.fail(sentence(e.message)); key.input.focus();
+            return;
+          }
+          done();
+        } });
+      if (meta.claim === 'key') form.querySelector('.submit').before(h('details', { class: 'extra', open: held ? true : null }, h('summary', {}, 'I run this server and have its access key'), key.el));
+    } else {
+      form = accountForm({ inputs: { email: emailField(), password: formField('Password', { type: 'password', name: 'password', autocomplete: 'current-password' }) },
+        submit: 'Sign in', before: notice ? h('p', { class: 'note' }, notice) : null, send: async v => { await authenticate('signin', v); done(); } });
+    }
+    const title = signUp ? 'Create your account' : 'Sign in';
+    fill(document.getElementById('app'), h('main', { class: 'gate', id: 'main', tabindex: '-1' }, h('div', { class: 'card welcome' },
+      h('div', { class: 'brand' }, h('span', { class: 'mark', 'aria-hidden': 'true' }, 'R'), h('b', {}, 'Remit')),
+      h('h1', {}, title), h('p', { class: 'muted' }, signUp ? 'Invoicing that chases its own payments. You are signed in straight away.' : 'Welcome back.'),
+      form,
+      h('p', { class: 'switch-to' }, signUp ? 'Already have an account? ' : 'New here? ', h('button', { class: 'linkish', type: 'button', onclick: () => draw(!signUp) }, signUp ? 'Sign in' : 'Create an account')),
+      meta.demo ? h('div', { class: 'demo-entry' }, h('button', { class: 'btn', type: 'button', onclick: () => act(async () => { await authenticate('demo'); done(); }) }, 'Try the demo'),
+        h('p', { class: 'muted small' }, 'A sample business with seven months of history. Nothing to fill in.')) : null)));
+    document.title = title + ' · Remit';
+    if (!arrived) form.querySelector('input').focus();
+  };
+  // A keyboard opening over the page before it has been read is no welcome on a phone, so there nothing takes the focus.
+  draw(asked ? asked[1] === 'up' : meta.empty && !notice, matchMedia('(pointer: coarse)').matches);
+}
+
+// ---------- account ----------
+async function accountPage() {
+  const a = await get('/account');
+  const heading = head('Account', a.account.demo ? 'The demo' : a.account.email, [h('button', { class: 'btn', onclick: signOut }, 'Sign out')]);
+  if (a.account.demo) {
+    shell('account', [heading, h('div', { class: 'card empty' }, h('b', {}, 'You are in the demo'), 'Its sample books are shared by everyone who opens it on this server, so it has no password and cannot be changed or deleted.',
+      h('div', {}, h('button', { class: 'btn primary', onclick: async () => { if (await act(() => authenticate('signout'))) restart('#/signup'); } }, 'Create your own account')))]);
+    return;
+  }
+  const card = (title, note, ...kids) => h('section', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, title), note ? h('span', { class: 'note' }, note) : null), h('div', { class: 'body' }, kids));
+  const send = (path, body, method = 'POST') => api(method, '/account' + path, body);
+  const others = a.sessions - 1;
+  shell('account', [heading, h('div', { class: 'grid', style: 'max-width:760px' },
+    card('Your details', null, accountForm({ submit: 'Save name',
+      inputs: { name: formField('Name', { type: 'text', name: 'name', autocomplete: 'name', value: a.account.name }, 'Only you see this. The name on your invoices is in Admin.') },
+      send: async v => { await send('', v, 'PUT'); toast('Name saved'); } })),
+    card('Password', null, accountForm({ submit: 'Change password',
+      // Not shown, but it is how a password manager knows which account the new password belongs to.
+      before: h('input', { type: 'email', name: 'email', autocomplete: 'username', value: a.account.email, hidden: true, readonly: true }),
+      inputs: { current: formField('Current password', { type: 'password', name: 'current', autocomplete: 'current-password' }),
+        new: formField('New password', { type: 'password', name: 'new', autocomplete: 'new-password' }, 'At least 10 characters. Every other browser is signed out.') },
+      send: async v => { await send('/password', v); toast('Password changed'); reload(); } })),
+    card('Where you are signed in', others ? `This browser and ${plural(others, 'other')}` : 'Only in this browser',
+      h('p', { class: 'muted', style: 'margin-bottom:14px' }, 'A browser stays signed in for 30 days after you last use it there.'),
+      h('button', { class: 'btn', onclick: () => confirmDialog('Sign out everywhere?', 'Every browser, this one included, has to sign in again.', 'Sign out everywhere', async () => { await send('/signout'); restart('#/'); }) }, 'Sign out everywhere')),
+    card('Delete this account', null,
+      h('p', { class: 'muted', style: 'margin-bottom:14px' }, 'Your customers, invoices, payments, bank statements and backups are deleted for good, and the links your customers have stop working. Download a backup from Admin first if you may need them.'),
+      h('button', { class: 'btn danger', onclick: () => {
+        const password = formField('Your password', { type: 'password', name: 'password', autocomplete: 'current-password' });
+        dialog({ title: 'Delete this account and all its data?', submit: 'Delete for good', danger: true,
+          body: [h('p', {}, `Everything in ${state.meta.business} is deleted. This cannot be undone.`), password.el],
+          onSubmit: async () => {
+            password.fail('');
+            try { await send('/delete', { password: password.input.value }); }
+            catch (e) { if (e.field !== 'password') throw e; password.fail(sentence(e.message)); password.input.focus(); return false; }
+            restart('#/');
+          } });
+      } }, 'Delete account')))]);
 }
 
 // ---------- charts ----------
@@ -354,7 +494,7 @@ async function overview() {
   shell('', [
     head(hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening', `${o.business} · ${day(s.today)}`,
       [currencyPicker(s.currencies), h('a', { class: 'btn primary', href: '#/invoices/new' }, icon('plus'), 'New invoice')]),
-    state.meta.demo ? h('div', { class: 'banner demo' }, 'Sample data. Email is simulated: messages are recorded in Reminders and nothing leaves this machine.') : null,
+    state.meta.account.demo ? h('div', { class: 'banner demo' }, 'This is the demo: sample data, shared by everyone who opens it. Email is simulated and nothing leaves this machine.') : null,
     s.bankToReview ? h('div', { class: 'banner' }, `${plural(s.bankToReview, 'bank deposit')} could not be matched with confidence.`, h('a', { class: 'btn sm', href: '#/bank' }, 'Review')) : null,
     h('div', { class: 'grid kpis' },
       h('div', { class: 'card kpi' }, h('div', { class: 'label' }, 'Outstanding'), h('div', { class: 'value' }, money(s.outstanding, cur)), h('div', { class: 'foot' }, plural(s.openCount, 'unpaid invoice') + (s.draftCount ? ` · ${plural(s.draftCount, 'draft')}` : ''))),
@@ -421,7 +561,7 @@ async function invoiceList(params) {
     body]);
   draw();
 }
-// Downloads go through fetch so they carry the access key, then are handed to the browser as a file.
+// Downloads go through fetch so a failure can be explained on the page, then are handed to the browser as a file.
 function saveAs(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = h('a', { href: url, download: name });
@@ -438,9 +578,9 @@ const saveCsv = (text, name) => saveAs(new Blob(['\uFEFF', text], { type: 'text/
 async function downloadFile(path, name) {
   await act(async () => {
     let res;
-    try { res = await fetch('/api' + path, { headers: state.key ? { Authorization: 'Bearer ' + state.key } : {} }); }
+    try { res = await fetch('/api' + path, { headers: whose() }); }
     catch { throw new ApiError('Cannot reach the server. Is remit still running?', 0); }
-    if (res.status === 401) { showGate(); throw new ApiError('An access key is required', 401); }
+    if (res.status === 401) { signedOut(); throw new ApiError('Sign in first', 401); }
     if (!res.ok) throw new ApiError(((await res.json().catch(() => null)) || {}).error || 'The download failed', res.status);
     saveAs(await res.blob(), name);
   });
@@ -1400,13 +1540,13 @@ function adminData(host, a, reload) {
           h('dt', {}, 'Schema version'), h('dd', {}, d.schemaVersion === d.expectedSchemaVersion ? `${d.schemaVersion}, up to date` : `${d.schemaVersion} (expected ${d.expectedSchemaVersion})`),
           h('dt', {}, 'SQLite'), h('dd', {}, d.sqliteVersion),
           h('dt', {}, 'Last automatic run'), h('dd', {}, d.lastRun ? `${stamp(d.lastRun)} · ${ago(d.lastRun, d.now).toLowerCase()}` : 'Not yet'),
-          h('dt', {}, 'Data folder'), h('dd', { class: 'mono' }, a.backupFolder ? a.backupFolder.replace(/\/backups$/, '') : 'None')),
+          a.backupFolder && a.backupFolder !== 'backups' ? [h('dt', {}, 'Data folder'), h('dd', { class: 'mono' }, a.backupFolder.replace(/\/backups$/, ''))] : null),
         h('div', { class: 'integrity' }, check, result))),
     h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'What is stored'), h('span', { class: 'note' }, d.counts.reduce((t, c) => t + c.rows, 0).toLocaleString('en') + ' rows')),
       h('div', { class: 'table-wrap', style: 'margin-top:8px' }, h('table', { class: 'table' },
         h('tbody', {}, d.counts.map(c => h('tr', {}, h('td', {}, c.name), h('td', { class: 'num strong' }, c.rows.toLocaleString('en'))))))))),
   h('div', { class: 'card' }, h('div', { class: 'card-head wrap' }, h('div', {}, h('h2', {}, 'Backups'),
-      h('p', { class: 'note', style: 'margin-top:2px' }, a.backupFolder ? ['A complete copy of the books, safe to take while the server runs. One is taken every day, as set in Settings; those you take yourself are never deleted for you. Kept in ', h('span', { class: 'mono' }, a.backupFolder)] : 'This server was started without a data folder, so it has nowhere to keep backups.')), backup),
+      h('p', { class: 'note', style: 'margin-top:2px' }, a.backupFolder ? ['A complete copy of the books, safe to take while the server runs. One is taken every day, as set in Settings; those you take yourself are never deleted for you. Kept ', a.backupFolder === 'backups' ? 'on the server.' : ['in ', h('span', { class: 'mono' }, a.backupFolder)]] : 'This server was started without a data folder, so it has nowhere to keep backups.')), backup),
     a.backups.length ? h('div', { class: 'table-wrap', style: 'margin-top:10px' }, h('table', { class: 'table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'File'), h('th', {}, 'Taken'), h('th', { class: 'num' }, 'Size'), h('th'))),
       h('tbody', {}, a.backups.map(b => h('tr', {}, h('td', { class: 'mono', style: 'white-space:nowrap' }, b.name), h('td', { style: 'white-space:nowrap' }, stamp(b.createdAt), h('div', { class: 'muted small' }, ago(b.createdAt, d.now).toLowerCase())),
@@ -1453,14 +1593,15 @@ function adminSecurity(host, a) {
   const s = a.security;
   const row = (title, text, tone, label, extra) => h('div', {}, h('div', {}, h('b', {}, title), h('p', {}, text)), h('span', { class: 'pill ' + tone }, label), extra || null);
   fill(host, h('div', { class: 'card checks' },
-    row('Access key', s.accessKey ? 'The console and the API ask for a key. It is never shown here; to change it, restart the server with a new REMIT_KEY.'
-      : 'Anyone who can reach this address can read and change the books. Start the server with REMIT_KEY set to require a key.', s.accessKey ? 'good' : s.loopbackOnly ? 'warn' : 'bad', s.accessKey ? 'Required' : 'Not set'),
+    row('Accounts', 'Every account has its own password and its own books, kept in a file of their own that no other account is given. Passwords are stored only as salted hashes.', 'good', 'Required'),
+    row('Access key', s.accessKey ? 'Scripts with the server\'s key can read and change these books through the API. It is never shown here; to change it, restart the server with a new REMIT_KEY.'
+      : 'No key opens these books: they can be reached only by signing in.', s.accessKey ? 'info' : 'good', s.accessKey ? 'In use' : 'None'),
     row('Listening on', s.loopbackOnly ? 'Only programs on this machine can connect. Put a TLS proxy in front before opening it to anyone else.'
       : 'Reachable from other machines. Remit speaks plain HTTP, so it should sit behind a TLS proxy.', s.loopbackOnly ? 'good' : 'warn', `${s.host}:${s.port}`),
     row('Host name check', s.loopbackOnly ? 'Requests addressed to any other host name are refused, so a page on another site cannot read the books through your browser. Changes asked for by another site are refused too.'
       : 'Off, because the server is reached by whatever name its proxy uses.', s.loopbackOnly ? 'good' : '', s.loopbackOnly ? 'On' : 'Off'),
     row('Content security policy', 'Pages may load only this server\'s own files and run no inline script.', 'good', 'On', h('code', { class: 'policy' }, s.contentPolicy)),
-    row('Customer invoice links', 'Each invoice has its own unguessable link. Links stay open without the key so customers can read what they owe.', 'info', 'Open by design'),
+    row('Customer invoice links', 'Each invoice has its own unguessable link. Links open without signing in so customers can read what they owe.', 'info', 'Open by design'),
     row('Request log', s.requestLog ? 'One line per request is printed, with invoice link tokens left out.' : 'Off. Start the server with --log to print one line per request.', s.requestLog ? 'good' : '', s.requestLog ? 'On' : 'Off'),
     row('Email', s.emailSimulated ? 'Simulated: every message is recorded in the outbox and nothing leaves this machine.' : 'Messages are handed to the configured mailer.', 'info', s.emailSimulated ? 'Simulated' : 'Live')));
 }
@@ -1482,8 +1623,12 @@ async function route() {
   const params = new URLSearchParams(queryString);
   document.querySelectorAll('dialog[open]').forEach(d => d.close());
   try {
-    state.meta = await get('/meta');
+    const meta = await get('/meta');
     if (mine !== navId) return;
+    if (!meta.account) { if (state.meta) signedOut(); else welcome(meta); return; }
+    if (state.meta && state.meta.account.id !== meta.account.id) { restart('#/'); return; }       // somebody else signed in, in another tab
+    if (/^sign(in|up)$/.test(parts[0])) { location.hash = '#/'; return; }
+    state.meta = meta;
     if (state.meta.toReview != null) state.bankCount = state.meta.toReview;
     const [a, b, c] = parts;
     if (!a) await overview();
@@ -1500,6 +1645,7 @@ async function route() {
     else if (a === 'reports') await reports();
     else if (a === 'settings') await settings();
     else if (a === 'admin' && !c) await admin(b, params);
+    else if (a === 'account' && !b) await accountPage();
     else throw new ApiError('That page does not exist', 404);
     document.title = (document.querySelector('.head h1')?.textContent || 'Remit') + ' · Remit';
     // The page was rebuilt, so the link that was pressed is gone and focus fell back to the top of the document.

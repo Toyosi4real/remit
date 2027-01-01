@@ -279,7 +279,7 @@ import Testing
 
 @Suite struct AdminAPITests {
     private let key = "s3cret-key-s3cret"
-    private func call(_ api: API, _ method: String, _ path: String, key: String? = "s3cret-key-s3cret") -> HTTPResponse? {
+    private func call(_ api: some Answers, _ method: String, _ path: String, key: String? = "s3cret-key-s3cret") -> HTTPResponse? {
         api.handle(HTTPRequest(method: method, path: path, headers: key.map { ["authorization": "Bearer " + $0] } ?? [:]))
     }
     private func object(_ r: HTTPResponse?) -> [String: Any] { (try? JSONSerialization.jsonObject(with: r?.body ?? Data())) as? [String: Any] ?? [:] }
@@ -289,7 +289,7 @@ import Testing
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let w = try World("2026-03-14", path: dir + "/remit.sqlite")
         try w.issued(try w.customer())
-        let api = API(ledger: w.ledger, key: key, server: ServerInfo(dataDirectory: dir, host: "10.0.0.5", port: 8443, requestLog: true))
+        let api = try site(w.ledger, key: key, folder: dir, server: ServerInfo(host: "10.0.0.5", port: 8443, requestLog: true))
         for (method, path) in [("GET", "/api/admin"), ("POST", "/api/admin/backups"), ("GET", "/api/admin/backups"), ("POST", "/api/admin/integrity"),
                                ("POST", "/api/admin/reminders/pause"), ("DELETE", "/api/admin/backups/remit-20260314-120000.sqlite")] {
             #expect(call(api, method, path, key: nil)?.status == 401, "\(method) \(path)")
@@ -304,13 +304,13 @@ import Testing
         let data = admin["data"] as! [String: Any]
         #expect(data["schemaVersion"] as? Int == Int(Ledger.schemaVersion) && (data["sizeBytes"] as? Int ?? 0) > 0 && (data["counts"] as? [[String: Any]])?.count == 10)
         #expect((data["health"] as? [String: Any])?["ok"] as? Bool == true)
-        #expect((admin["backups"] as? [Any])?.isEmpty == true && admin["backupFolder"] as? String == dir + "/backups")
+        #expect((admin["backups"] as? [Any])?.isEmpty == true && admin["backupFolder"] as? String == "backups")          // not where on the disk, to someone elsewhere
         #expect(((admin["automation"] as? [String: Any])?["rules"] as? [Any])?.count == 4)
 
         // An open local server reports exactly that.
         let open = object(call(API(ledger: w.ledger), "GET", "/api/admin", key: nil))["security"] as! [String: Any]
         #expect(open["accessKey"] as? Bool == false && open["loopbackOnly"] as? Bool == true && open["host"] as? String == "127.0.0.1")
-        #expect((object(call(API(ledger: try World().ledger, key: nil), "GET", "/api/admin", key: nil))["security"] as? [String: Any])?["emailSimulated"] as? Bool == false)
+        #expect((object(call(API(ledger: try World().ledger), "GET", "/api/admin", key: nil))["security"] as? [String: Any])?["emailSimulated"] as? Bool == false)
         #expect((object(call(API(ledger: try Ledger(path: ":memory:")), "GET", "/api/admin", key: nil))["security"] as? [String: Any])?["emailSimulated"] as? Bool == true)
     }
 
@@ -319,7 +319,7 @@ import Testing
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let w = try World("2026-03-14", path: dir + "/remit.sqlite")
         try w.issued(try w.customer())
-        let api = API(ledger: w.ledger, key: key, server: ServerInfo(dataDirectory: dir))
+        let api = try site(w.ledger, key: key, folder: dir)
         let made = call(api, "POST", "/api/admin/backups")
         #expect(made?.status == 201 && object(made)["name"] as? String == "remit-20260314-120000.sqlite" && (object(made)["sizeBytes"] as? Int ?? 0) > 4096)
         let list = (try? JSONSerialization.jsonObject(with: call(api, "GET", "/api/admin/backups")?.body ?? Data())) as? [[String: Any]]
@@ -342,7 +342,7 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: dir + "/remit.sqlite"))
 
         // A ledger with no folder of its own says so and takes nothing.
-        let floating = API(ledger: try World().ledger, key: key)
+        let floating = try site(try World().ledger, key: key)
         let refused = call(floating, "POST", "/api/admin/backups")
         #expect(refused?.status == 409 && (object(refused)["error"] as? String)?.contains("no data folder") == true)
         #expect(object(call(floating, "GET", "/api/admin"))["backupFolder"] == nil)
@@ -350,7 +350,7 @@ import Testing
 
     @Test func integrityAndTheReminderSwitchOverHTTP() throws {
         let w = try World("2026-03-01")
-        let api = API(ledger: w.ledger, key: key)
+        let api = try site(w.ledger, key: key)
         try w.issued(try w.customer(), 10_000, issue: "2026-03-01", due: "2026-03-08")
         let check = object(call(api, "POST", "/api/admin/integrity"))
         #expect(check["ok"] as? Bool == true && (check["problems"] as? [Any])?.isEmpty == true && check["checkedAt"] as? Int == Int(w.box.now))

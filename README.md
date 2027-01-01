@@ -2,13 +2,14 @@
 
 Invoicing that chases its own payments. Remit issues invoices, bills retainers on a schedule, sends reminders before and after the due date, and matches the deposits in a bank statement to the invoices they pay.
 
-It is one self-contained program written in Swift: the ledger, the HTTP server and the console are compiled into a single binary of under 3 MB with no third-party dependencies. Data lives in one SQLite file.
+It is one self-contained program written in Swift: the ledger, the HTTP server and the console are compiled into a single binary of about 7 MB. Its one direct dependency is Apple's [swift-crypto](https://github.com/apple/swift-crypto), which hashes the passwords. People sign up with a name, an email and a password, and each account's books live in a SQLite file of their own.
 
 ![Overview](docs/overview.png)
 
 ## What it does
 
 - **Invoices.** Line items with quantity, unit price and tax rate, the customer's purchase order number, percentage or fixed discounts, drafts that get a number only when issued, part payments, void and duplicate. Every customer gets a private link to a printable copy of their invoice, headed with your business name, address and tax number and ending with how to pay.
+- **Accounts.** Sign up and you are in, with empty books of your own. An account is a business: its customers, invoices, numbering, bank statements, reminders, settings and audit log are seen by nobody else.
 - **Recurring billing.** Weekly, monthly, quarterly or yearly schedules that create the invoice, with the customer's standing purchase order number on it, and, if you want, issue and email it. A schedule anchored on the 31st bills on the last day of shorter months and returns to the 31st afterwards. Switching a paused schedule back on bills the latest date it missed, not every one.
 - **Reminders.** Rules set by days before or after the due date. They go out from the hour you choose, on the clock where your business is. When a customer promises a date, pause that invoice's reminders until then. A paid invoice is never chased, and a server that was off for a week sends one message per invoice when it comes back, not four.
 - **Bank matching.** Import a CSV statement and Remit pairs each deposit with the invoices it pays. Certain matches are recorded on their own; the rest wait in a review queue with a score and the reason for it.
@@ -33,24 +34,42 @@ swift build -c release
 .build/release/remit serve --demo
 ```
 
-Open http://127.0.0.1:7900. `--demo` fills an empty database with seven months of history for a small design studio so every screen has something to show. Leave it off to start with empty books.
+Open http://127.0.0.1:7900. Create an account to start with empty books, or press **Try the demo** to look round a small design studio with seven months of history, with nothing to type. The demo is an account of its own, shared by everyone who opens it and labelled as sample data. Without `--demo` there is no such button.
 
 ```
 remit serve [--port 7900] [--host 127.0.0.1] [--data ./remit-data] [--key SECRET] [--demo] [--log]
-remit backup [--data ./remit-data] --out FILE
-remit restore [--data ./remit-data] --from FILE
+remit reset-password --email EMAIL [--data ./remit-data]
+remit backup [--data ./remit-data] [--account EMAIL] --out FILE
+remit backup [--data ./remit-data] --all --out FOLDER
+remit restore [--data ./remit-data] [--account EMAIL] --from FILE
 remit version
 ```
 
-`remit backup --out books.sqlite` writes a consistent copy of the database to one file, and is safe to run while the server is up. The same copy can be taken from the running server, which keeps them in a `backups` folder inside the data folder, each named for the moment it was taken. A running server also takes one a day and keeps the last 14; Settings changes how many, or switches it off. Copies you take yourself are never deleted for you. A folder on the same disk does not survive the disk, so copy it elsewhere too.
+`remit backup --out books.sqlite` writes a consistent copy of the first account's books to one file, and is safe to run while the server is up. `--account` names another account, and `--all --out FOLDER` copies every account and all their books to a new folder that a server can be started on. The same copy of one account's books can be taken from the running server, which keeps them in a `backups` folder beside those books, each named for the moment it was taken. A running server also takes one a day and keeps the last 14; Settings changes how many, or switches it off. Copies you take yourself are never deleted for you. A folder on the same disk does not survive the disk, so copy it elsewhere too.
 
-`remit restore --from books.sqlite` puts a copy back. Stop the server first. The file is checked before anything is touched (it must be undamaged and hold Remit's books), and the books it replaces are kept in the `backups` folder. A newer Remit upgrades the books when it first opens them, and leaves a copy from before the upgrade in the same folder.
+`remit restore --from books.sqlite` puts a copy back, into the first account's books or those of `--account`. Stop the server first. The file is checked before anything is touched (it must be undamaged and hold Remit's books), and the books it replaces are kept in the `backups` folder. A newer Remit upgrades the books when it first opens them, and leaves a copy from before the upgrade in the same folder.
 
 Do not copy a file over `remit.sqlite` by hand: SQLite would replay the old file's write-ahead log into it.
 
-`--key` requires an access key for the console and the API; set `REMIT_KEY` instead to keep it out of the process list. The database, its backups and any new data folder are readable only by the user who runs the server. Customer invoice links stay open so customers can read what they owe. Remit listens on 127.0.0.1 unless told otherwise, and refuses any other address without a key; put it behind a TLS proxy before exposing it. Without a key it also refuses any change that a page on another site asks your browser to make.
+The databases, their backups and any new data folder are readable only by the user who runs the server. Remit listens on 127.0.0.1 unless told otherwise; put it behind a TLS proxy before opening it to anyone else. Anyone who can reach the console can create an account.
 
 The Admin page says whether a key is set (never what it is), which address the server is listening on and the content security policy its pages are served under.
+
+## Accounts
+
+The Account page changes your name or password, signs you out everywhere, and deletes the account with its books and backups once you type the password. Customer invoice links open without signing in, so customers can read what they owe; each carries a long random token, shows that one invoice and leads nowhere else.
+
+**Books from before there were accounts** stay in the file they were in, and nothing is lost. They go to the first account created, and until then nobody can read them, though their recurring billing, reminders and customer links carry on. If the server has an access key, only a sign-up that gives the key gets them (under "I run this server and have its access key"). With no key, Remit refuses to listen on any address but this machine while books are waiting, because the first stranger to sign up would get them. A folder an older version filled with `--demo` counts as such books.
+
+**The access key** (`--key`, or `REMIT_KEY` to keep it out of the process list) still works for scripts that send it as `Authorization: Bearer`. It opens the first account's books and no others, and cannot change that account or its password. It no longer opens the console, which asks people to sign in. The API now always needs a key or a session: a script that called a local server with neither must be given a key.
+
+**How it is secured.** Passwords are stored only as salted PBKDF2-HMAC-SHA256 hashes of 600,000 rounds, and a browser holds a random session token in a cookie scripts cannot read, of which the server keeps only a hash. Changes that another site asks your browser to make are refused, and repeated wrong passwords are slowed by email and by address for up to a minute at a time. Each request is handed one account's database and no other, so there is no query that could forget to ask whose invoice it is.
+
+**A forgotten password** is reset by whoever runs the server. It asks for the new password, and signs the account out everywhere:
+
+```bash
+remit reset-password --email ana@example.com
+```
 
 Email is simulated: every message is recorded in the outbox on the Reminders page and nothing leaves the machine. Sending for real means supplying one type that conforms to the `Mailer` protocol.
 
@@ -97,7 +116,9 @@ The console is a client of the same JSON API you can call yourself.
 | | |
 |---|---|
 | `GET /api/overview` | Figures for the overview page |
-| `GET /api/meta` | Version, today's date for the business and the merge fields; the one API call that needs no key |
+| `GET /api/meta` | Version, merge fields, who is signed in, and whether there is a demo; needs no account |
+| `POST /api/signup` `signin` `demo` `signout` | Start or end a session, kept in a cookie. Sign-up takes `name`, `email` and `password` |
+| `GET PUT /api/account`, `POST /api/account/password` `signout` `delete` | The signed-in account: read or rename it, change the password, sign out everywhere, delete it |
 | `GET PUT /api/settings` | Every setting, including the time zone, when reminders go out and how many daily backups are kept |
 | `GET POST /api/customers`, `GET PUT DELETE /api/customers/:id`, `POST /api/customers/:id/restore` | Customers; deleting one that has invoices archives it, and `restore` brings it back |
 | `POST /api/customers/import` | Add customers from `{"csv": "..."}`: a `name` column, and if you have them `email`, `address`, `currency`, `terms` and `notes` |
@@ -122,23 +143,23 @@ The console is a client of the same JSON API you can call yourself.
 | `GET /healthz` | 200 while the database answers and the automation is running, 503 otherwise |
 
 ```bash
-curl -s http://127.0.0.1:7900/api/reports/aging
+curl -s -H "Authorization: Bearer $REMIT_KEY" http://127.0.0.1:7900/api/reports/aging
 ```
 
 Sending takes `{"deliver": false}` to issue without emailing and `{"redate": true}` to date the draft today.
 
-Amounts are in minor units (`125000` is 1,250.00) and dates are `YYYY-MM-DD`. Errors come back as `{"error": "..."}` with a 400, 401, 403, 404 or 409.
+Amounts are in minor units (`125000` is 1,250.00) and dates are `YYYY-MM-DD`. Errors come back as `{"error": "..."}` with a 400, 401, 403, 404, 409, 429 or 503; where one field of a sign-up or account form is at fault, `field` names it.
 
 ## Layout
 
 ```
-Sources/RemitCore   Money, dates, the ledger, automation, bank matching, reports, the API
+Sources/RemitCore   Money, dates, the ledger, automation, bank matching, reports, accounts, the API
 Sources/remit       Command line, the HTTP server, and the console (HTML, CSS, JavaScript)
 Sources/CSQLite     Module map for the system SQLite library
 Tests               The rules above, checked against a clock the tests control, and the server over real sockets
 ```
 
-`RemitCore` has no knowledge of sockets or files beyond its database, and takes its clock and mailer as parameters, which is what lets the tests move time forward a day at a time and check exactly which reminders went out.
+`RemitCore` has no knowledge of sockets or files beyond its databases, and takes its clock and mailer as parameters, which is what lets the tests move time forward a day at a time and check exactly which reminders went out.
 
 ## Tests
 
@@ -148,7 +169,10 @@ swift test
 
 ## Limits
 
-- One business per database, and one server per data folder (a lock file enforces it).
+- One business and one sign-in per account: no teams, and no roles. One server per data folder (a lock file enforces it).
+- There is no "forgot password" email, because Remit sends no real email. The operator resets a password from the command line. An email address is not checked to be yours when you sign up.
+- Anyone who can reach the console can sign up, and an account has no limit on how much it stores. Every account's database stays open, so the number of accounts is bounded by the files the system lets one program open; past that, sign-up says the server is full.
+- Failed sign-ins are counted in memory, so restarting the server clears the count.
 - An invoice has one currency and a deposit can only pay invoices in the same currency. There is no exchange-rate handling.
 - No online card payments: Remit records payments made by bank transfer or entered by hand.
 - The HTTP server speaks plain HTTP/1.1 and closes each connection after one response. It is meant to sit behind a reverse proxy.

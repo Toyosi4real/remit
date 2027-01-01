@@ -65,7 +65,7 @@ public struct AutomationStatus: Codable, Equatable, Sendable {
 }
 
 public struct SecurityStatus: Codable, Equatable, Sendable {
-    /// Whether an access key is required. The key itself is never reported.
+    /// Whether the server has an access key that opens these books. The key itself is never reported.
     public var accessKey: Bool
     public var host: String
     public var port: Int

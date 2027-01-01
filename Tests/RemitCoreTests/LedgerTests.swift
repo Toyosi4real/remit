@@ -662,7 +662,7 @@ import Testing
         #expect(try w.ledger.updateInvoice(d.invoice.id, .init(customerId: c.id, lines: line, poNumber: "PO-88214")).invoice.poNumber == "PO-88214")
         let sent = try w.ledger.sendInvoice(d.invoice.id).invoice
         #expect(try w.ledger.invoices(search: "88214").map(\.id) == [sent.id])
-        #expect(API(ledger: w.ledger).handle(HTTPRequest(method: "GET", path: "/i/" + sent.token))?.text.contains("<span>PO number</span><b>PO-88214</b>") == true)
+        #expect(try site(w.ledger).handle(HTTPRequest(method: "GET", path: "/i/" + sent.token))?.text.contains("<span>PO number</span><b>PO-88214</b>") == true)
         #expect(CSV.parse(try w.ledger.exportInvoicesCSV())[1].last == "PO-88214")
         #expect(try w.ledger.duplicateInvoice(sent.id).invoice.poNumber == "")      // a new order needs its own number
         #expect(failure { _ = try w.ledger.createInvoice(.init(customerId: c.id, lines: line, poNumber: String(repeating: "9", count: 61))) } != nil)

@@ -30,7 +30,7 @@ let package = Package(
                 .embedInCode("ui/invoice.css"), .embedInCode("ui/boot.js"), .embedInCode("ui/print.js"),
             ]
         ),
-        .testTarget(name: "RemitCoreTests", dependencies: ["RemitCore"]),
+        .testTarget(name: "RemitCoreTests", dependencies: ["RemitCore"], exclude: ["Fixtures"]),
         .testTarget(name: "RemitServerTests", dependencies: ["remit", "RemitCore"]),
     ]
 )

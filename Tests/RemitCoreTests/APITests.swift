@@ -3,7 +3,7 @@ import Testing
 @testable import RemitCore
 
 @Suite struct APITests {
-    private func call(_ api: API, _ method: String, _ path: String, _ body: String? = nil, key: String? = nil, query: [String: String] = [:]) -> HTTPResponse? {
+    private func call(_ api: some Answers, _ method: String, _ path: String, _ body: String? = nil, key: String? = nil, query: [String: String] = [:]) -> HTTPResponse? {
         api.handle(HTTPRequest(method: method, path: path, query: query, headers: key.map { ["authorization": "Bearer " + $0] } ?? [:], body: Data((body ?? "").utf8)))
     }
     private func object(_ r: HTTPResponse?) -> [String: Any] {
@@ -72,7 +72,7 @@ import Testing
 
     @Test func aKeyLocksTheAPIButNotTheCustomersLink() throws {
         let w = try World()
-        let api = API(ledger: w.ledger, key: "s3cret-key")
+        let api = try site(w.ledger, key: "s3cret-key")
         let inv = try w.issued(try w.customer())
         #expect(call(api, "GET", "/api/invoices")?.status == 401)
         #expect(call(api, "GET", "/api/invoices", key: "wrong")?.status == 401)
@@ -80,7 +80,7 @@ import Testing
         #expect(call(api, "GET", "/api/invoices", key: "s3cret-key")?.status == 200)
         #expect(call(api, "POST", "/api/tick")?.status == 401)
         let meta = object(call(api, "GET", "/api/meta"))
-        #expect(meta["locked"] as? Bool == true && meta["business"] as? String == "")
+        #expect(meta["business"] == nil && meta["today"] == nil && meta["account"] == nil)
         #expect(call(api, "GET", "/i/" + inv.token)?.status == 200)
         // One character out: a different last letter, whatever the real one happens to be.
         #expect(call(api, "GET", "/i/" + String(inv.token.dropLast()) + (inv.token.hasSuffix("x") ? "y" : "x"))?.status == 404)
@@ -96,9 +96,10 @@ import Testing
     @Test func headFindsWhatGetFinds() throws {
         let w = try World()
         try w.issued(try w.customer())
-        let api = API(ledger: w.ledger)
+        let api = try site(w.ledger, key: "k")
         for path in ["/api/meta", "/api/overview", "/api/invoices/1", "/api/export/invoices.csv", "/api/nothing", "/api/invoices/9"] {
-            let get = api.handle(HTTPRequest(method: "GET", path: path))!, head = api.handle(HTTPRequest(method: "HEAD", path: path))!
+            let ask = { api.handle(HTTPRequest(method: $0, path: path, headers: ["authorization": "Bearer k"]))! }
+            let get = ask("GET"), head = ask("HEAD")
             #expect(head.status == get.status && head.contentType == get.contentType, "\(path)")
         }
     }
@@ -106,9 +107,8 @@ import Testing
     @Test func theReviewCountIsOnlyForThoseWithTheKey() throws {
         let w = try World()
         _ = try w.ledger.importStatement(name: "a.csv", csv: "date,description,amount\n2026-03-02,MYSTERY,12.00\n")
-        let meta = { (api: API, headers: [String: String]) in api.handle(HTTPRequest(method: "GET", path: "/api/meta", headers: headers))!.text }
-        #expect(meta(API(ledger: w.ledger), [:]).contains("\"toReview\":1"))
-        let locked = API(ledger: w.ledger, key: "k")
+        let meta = { (site: Site, headers: [String: String]) in site.handle(HTTPRequest(method: "GET", path: "/api/meta", headers: headers))!.text }
+        let locked = try site(w.ledger, key: "k")
         #expect(!meta(locked, [:]).contains("toReview") && !meta(locked, ["authorization": "Bearer x"]).contains("toReview"))
         #expect(meta(locked, ["authorization": "Bearer k"]).contains("\"toReview\":1"))
     }
@@ -116,7 +116,7 @@ import Testing
     @Test func aDeadLinkExplainsItselfToTheCustomer() throws {
         let w = try World()
         let inv = try w.issued(try w.customer())
-        let api = API(ledger: w.ledger)
+        let api = try site(w.ledger)
         _ = try w.ledger.replaceLink(inv.id)
         for path in ["/i/\(inv.token)", "/i/short", "/i/\(inv.token)/more", "/i"] {
             let page = api.handle(HTTPRequest(method: "GET", path: path))!
@@ -127,7 +127,7 @@ import Testing
 
     @Test func testingALinkIsNotReadingTheInvoice() throws {
         let w = try World()
-        let api = API(ledger: w.ledger)
+        let api = try site(w.ledger)
         let inv = try w.issued(try w.customer())
         #expect(call(api, "HEAD", "/i/" + inv.token)?.status == 200)
         #expect(call(api, "HEAD", "/i/" + String(repeating: "x", count: 24))?.status == 404)
@@ -145,7 +145,7 @@ import Testing
         let c = try w.ledger.createCustomer(.init(name: "<script>alert('x')</script>", email: "a@b.example", address: "1 \"Quote\" St\nTown"))
         let d = try w.ledger.createInvoice(.init(customerId: c.id, lines: [LineInput(description: "<i>Work</i>", qtyMilli: 1500, unitMinor: 1_000, taxBp: 750)], notes: "Thanks </p><script>"))
         let inv = try w.ledger.sendInvoice(d.invoice.id).invoice
-        let page = API(ledger: w.ledger).handle(HTTPRequest(method: "GET", path: "/i/" + inv.token))!
+        let page = try site(w.ledger).handle(HTTPRequest(method: "GET", path: "/i/" + inv.token))!
         #expect(page.contentType.hasPrefix("text/html") && page.headers["X-Robots-Tag"] == "noindex")
         #expect(page.headers["Content-Security-Policy"]?.contains("default-src 'self'") == true)
         #expect(!page.text.contains("onclick") && page.text.contains("<script src=\"/print.js\">"))
@@ -205,23 +205,34 @@ import Testing
     }
 
     @Test func aPageOnAnotherSiteCannotChangeTheBooks() throws {
-        let w = try World()
-        let inv = try w.issued(try w.customer())
-        func void(_ headers: [String: String], key: String? = nil) -> Int {
-            let extra = key.map { ["authorization": "Bearer " + $0] } ?? [:]
-            return API(ledger: w.ledger, key: key).handle(HTTPRequest(method: "POST", path: "/api/invoices/\(inv.id)/void",
-                headers: headers.merging(["host": "127.0.0.1:7900"]) { a, _ in a }.merging(extra) { a, _ in a }))!.status
+        let accounts = try Accounts(dataDirectory: nil, hasher: quickHasher)
+        let account = try accounts.signUp(name: "Ana", email: "ana@example.com", password: "ten letters", mayClaim: false)
+        let ledger = try accounts.ledger(of: account)
+        let inv = try ledger.createCustomer(.init(name: "Acme")).id
+        let token = try accounts.startSession(account)
+        let site = Site(accounts: accounts, key: "0123456789abcdef")
+        func rename(_ headers: [String: String], signedIn: Bool = true) -> Int {
+            site.handle(HTTPRequest(method: "PUT", path: "/api/customers/\(inv)", headers: headers.merging(["host": "127.0.0.1:7900"]) { a, _ in a }
+                .merging(signedIn ? ["cookie": "remit_session=" + token] : [:]) { a, _ in a }, body: Data(#"{"name":"Changed"}"#.utf8)))!.status
         }
-        #expect(void(["origin": "https://evil.example"]) == 403)
-        #expect(void(["origin": "null"]) == 403)
-        #expect(void(["origin": "http://127.0.0.1:8080"]) == 403)            // another program on this machine
-        #expect(void(["sec-fetch-site": "cross-site"]) == 403)
-        #expect(try w.reload(inv).status == "open")
-        // Reading is not blocked, and neither is the console or a program that is not a browser.
-        #expect(API(ledger: w.ledger).handle(HTTPRequest(method: "GET", path: "/api/invoices", headers: ["origin": "https://evil.example"]))?.status == 200)
-        #expect(void(["origin": "http://127.0.0.1:7900", "sec-fetch-site": "same-origin"]) == 200)
-        #expect(void([:]) == 409)                                            // got through: it is already void
-        #expect(void(["origin": "https://billing.example", "host": "10.0.0.4:7900"], key: "0123456789abcdef") == 409)
+        #expect(rename(["origin": "https://evil.example"]) == 403)
+        #expect(rename(["origin": "null"]) == 403)
+        #expect(rename(["origin": "http://127.0.0.1:8080"]) == 403)            // another program on this machine
+        #expect(rename(["sec-fetch-site": "cross-site"]) == 403)
+        #expect(rename(["sec-fetch-site": "same-site"]) == 403)
+        #expect(try ledger.customer(inv).name == "Acme")
+        // Nor can it sign somebody in, up or out.
+        for path in ["signin", "signup", "signout", "demo", "account/password", "account/delete", "account/signout"] {
+            let answer = site.handle(HTTPRequest(method: "POST", path: "/api/" + path, headers: ["host": "127.0.0.1:7900", "origin": "https://evil.example", "cookie": "remit_session=" + token], body: Data("{}".utf8)))!
+            #expect(answer.status == 403 && answer.headers["Set-Cookie"] == nil, "\(path)")
+        }
+        // The console and programs that are not browsers get through, and so does a browser behind a proxy that renames the host.
+        #expect(rename(["origin": "http://127.0.0.1:7900"]) == 200)
+        #expect(rename(["origin": "http://127.0.0.1:7900", "sec-fetch-site": "same-origin"]) == 200)
+        #expect(rename(["origin": "https://billing.example", "sec-fetch-site": "same-origin"]) == 200)
+        #expect(rename([:]) == 200)
+        // The access key settles it by itself: these are other books, with no such customer.
+        #expect(rename(["origin": "https://billing.example", "authorization": "Bearer 0123456789abcdef"], signedIn: false) == 404)
     }
 
     @Test func aRequestCannotWriteItsOwnLogLines() {
@@ -241,7 +252,7 @@ import Testing
 
     @Test func theHealthCheckNoticesStalledAutomation() throws {
         let w = try World("2026-03-20")
-        let api = API(ledger: w.ledger, key: "s3cret-key")
+        let api = try site(w.ledger, key: "s3cret-key")
         #expect(call(api, "GET", "/healthz")?.status == 200)          // open without the key, and fine before the first run
         try w.ledger.tick()
         #expect(w.ledger.health() == Health(ok: true, problem: nil))

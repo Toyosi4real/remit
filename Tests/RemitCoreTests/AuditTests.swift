@@ -148,7 +148,7 @@ func scratchFolder() throws -> String {
         #expect(made?.status == 201)
         let c = try w.ledger.customers()[0].customer
         let inv = try w.ledger.acting(as: "console") { try w.issued(c, 10_000, issue: "2026-03-01", due: "2026-03-08") }
-        #expect(api.handle(HTTPRequest(method: "GET", path: "/i/" + inv.token))?.status == 200)
+        #expect(try site(w.ledger).handle(HTTPRequest(method: "GET", path: "/i/" + inv.token))?.status == 200)
         w.go("2026-03-16")
         #expect(try w.ledger.tick().remindersSent == 1)
         let log = try w.ledger.auditLog().entries
@@ -263,7 +263,7 @@ func scratchFolder() throws -> String {
 
     @Test func theLogIsServedOverHTTP() throws {
         let w = try World("2026-03-10")
-        let api = API(ledger: w.ledger, key: "s3cret-key-s3cret")
+        let api = try site(w.ledger, key: "s3cret-key-s3cret")
         func get(_ path: String, _ query: [String: String] = [:], key: String? = "s3cret-key-s3cret") -> HTTPResponse? {
             api.handle(HTTPRequest(method: "GET", path: path, query: query, headers: key.map { ["authorization": "Bearer " + $0] } ?? [:]))
         }

@@ -86,14 +86,15 @@ h1, h2, h3, p { margin: 0; }
 .icon-btn { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; border: 0; background: transparent; color: var(--ink-3); cursor: pointer; }
 .icon-btn:hover { background: var(--sunken); color: var(--ink); }
 .icon-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-label.field { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; font-weight: 550; color: var(--ink-2); min-width: 0; }
-label.field :is(input, select, textarea) { font-size: 14px; font-weight: 400; }
-label.field .hint { font-weight: 400; color: var(--ink-3); }
+.field { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; font-weight: 550; color: var(--ink-2); min-width: 0; }
+.field :is(input, select, textarea) { font-size: 14px; font-weight: 400; }
+.field .hint { font-weight: 400; color: var(--ink-3); }
 input[type=text], input[type=email], input[type=number], input[type=date], input[type=search], input[type=password], select, textarea {
   width: 100%; height: 36px; padding: 0 11px; border-radius: 9px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); min-width: 0; }
 textarea { height: auto; padding: 9px 11px; resize: vertical; line-height: 1.5; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
 :is(input, select, textarea):disabled { background: var(--sunken); border-color: var(--line); cursor: not-allowed; }
+input[aria-invalid="true"], input[aria-invalid="true"]:focus { border-color: var(--bad); outline-color: var(--bad); }
 input::placeholder, textarea::placeholder { color: var(--ink-3); }
 .row { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
 .stack { display: flex; flex-direction: column; gap: 14px; }
@@ -261,7 +262,25 @@ dialog footer .error-text { margin-right: auto; }
 @keyframes rise { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 .gate { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
-.gate .card { width: min(380px, 100%); padding: 26px; }
+.gate:focus { outline: none; }
+.gate .card { width: min(400px, 100%); padding: 26px; }
+.welcome { animation: rise .18s ease-out; }
+.welcome .brand { padding: 0 0 20px; }
+.welcome h1 { font: 600 24px/1.2 var(--display); letter-spacing: -.02em; margin-bottom: 4px; }
+.welcome form { margin-top: 20px; }
+.welcome .submit .btn, .demo-entry .btn { width: 100%; height: 40px; }
+.welcome .note { background: var(--info-soft); color: var(--info); font-weight: 550; padding: 10px 12px; border-radius: 9px; }
+.welcome .switch-to { margin-top: 16px; text-align: center; color: var(--ink-2); }
+.demo-entry { margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--line); text-align: center; }
+.demo-entry p { margin-top: 8px; }
+.extra summary { cursor: pointer; color: var(--ink-2); font-size: 12.5px; font-weight: 550; }
+.extra .field { margin-top: 12px; }
+.field .error-text:empty, .stack > .error-text:empty { display: none; }
+.field .hint { font-size: 12.5px; }
+.secret { position: relative; }
+.secret input { padding-right: 62px; }
+.reveal { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink-2); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.reveal:hover { background: var(--sunken); color: var(--ink); }
 .skeleton { height: 120px; border-radius: var(--radius); background: linear-gradient(90deg, var(--sunken), var(--surface), var(--sunken)); background-size: 200% 100%; animation: shimmer 1.2s infinite linear; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 .topbar { display: none; }
@@ -365,7 +384,7 @@ code.policy { grid-column: 1 / -1; font: 12px/1.6 var(--mono); background: var(-
 
 /* Safari on a phone zooms in on any field set smaller than 16px, and stays there. */
 @media (max-width: 860px) and (pointer: coarse) {
-  input, select, textarea, label.field :is(input, select, textarea) { font-size: 16px; }
+  input, select, textarea, .field :is(input, select, textarea) { font-size: 16px; }
 }
 
 input[type=file] { width: 100%; padding: 6px; border: 1px dashed var(--line-strong); border-radius: 9px; background: var(--surface); color: var(--ink-2); cursor: pointer; }

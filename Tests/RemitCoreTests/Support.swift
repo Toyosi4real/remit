@@ -61,3 +61,15 @@ func rewind(_ db: Database, to version: Int) throws {
 func failure(_ body: () throws -> Void) -> RemitError? {
     do { try body(); return nil } catch let e as RemitError { return e } catch { return RemitError.invalid("unexpected: \(error)") }
 }
+
+/// Anything that answers requests: the front door, or one set of books behind it.
+protocol Answers { func handle(_ req: HTTPRequest) -> HTTPResponse? }
+extension API: Answers {}
+extension Site: Answers {}
+
+/// The front door over books that are already open, reached with the access key `key`.
+func site(_ ledger: Ledger, key: String? = nil, folder: String? = nil, server: ServerInfo = ServerInfo()) throws -> Site {
+    let accounts = try Accounts(dataDirectory: folder, hasher: quickHasher)
+    accounts.adopt(ledger)
+    return Site(accounts: accounts, key: key, server: server)
+}

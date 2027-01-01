@@ -97,7 +97,7 @@ import Testing
     @Test func theProfileIsPrintedOnTheInvoiceACustomerSees() throws {
         let w = try World()
         let inv = try w.issued(try w.customer())
-        let api = API(ledger: w.ledger)
+        let api = try site(w.ledger)
         let plain = api.handle(HTTPRequest(method: "GET", path: "/i/" + inv.token))!.text
         #expect(!plain.contains("Tax number"))                      // nothing is printed until a number is set
         var p = w.ledger.profile
@@ -117,7 +117,7 @@ import Testing
 
     @Test func theProfileIsReadAndSavedOverHTTP() throws {
         let w = try World()
-        let api = API(ledger: w.ledger, key: "s3cret-key-s3cret")
+        let api = try site(w.ledger, key: "s3cret-key-s3cret")
         func call(_ method: String, _ body: String? = nil, key: String? = "s3cret-key-s3cret") -> HTTPResponse? {
             api.handle(HTTPRequest(method: method, path: "/api/admin/profile", headers: key.map { ["authorization": "Bearer " + $0] } ?? [:], body: Data((body ?? "").utf8)))
         }

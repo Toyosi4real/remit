@@ -458,6 +458,13 @@ extension Ledger {
         }
     }
 
+    /// Whether an issued invoice in these books answers to this link. It only reads, so looking through every account's
+    /// books for the one a link belongs to writes to none of the others.
+    func answers(to token: String) throws -> Bool {
+        guard token.count >= 16 else { return false }
+        return try locked { try db.scalar("SELECT COUNT(*) FROM invoices WHERE token = ? AND status != 'draft'", [.text(token)]) > 0 }
+    }
+
     /// What a customer sees through their private link. The first visit is recorded; drafts and unknown tokens are not found.
     /// `opened` is false when a program only asked whether the page exists.
     public func publicInvoice(token: String, opened: Bool = true) throws -> InvoiceDetail {

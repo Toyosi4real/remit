@@ -143,9 +143,21 @@ final class Server: @unchecked Sendable {
                 query[decode(kv[0])] = kv.count == 2 ? decode(kv[1]) : ""
             }
         }
-        var response = handler(HTTPRequest(method: String(start[0]).uppercased(), path: path, query: query, headers: headers, body: Data(body)))
+        var response = handler(HTTPRequest(method: String(start[0]).uppercased(), path: path, query: query, headers: headers, body: Data(body), peer: peer(client)))
         if start[0] == "HEAD" { response.headers["Content-Length"] = String(response.body.count); response.body = Data() }
         send(client, response)
+    }
+
+    /// The address at the other end of a connection, or nothing when it has already gone.
+    private func peer(_ client: Int32) -> String {
+        var from = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let known = withUnsafeMutablePointer(to: &from) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getpeername(client, $0, &length) }
+        }
+        var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+        guard known == 0, inet_ntop(AF_INET, &from.sin_addr, &text, socklen_t(INET_ADDRSTRLEN)) != nil else { return "" }
+        return String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
     /// Answers before the whole request has arrived. Closing with bytes still unread makes the system reset the connection,
