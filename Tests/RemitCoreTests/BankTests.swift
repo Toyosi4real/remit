@@ -302,6 +302,19 @@ import Testing
         #expect(try w.ledger.autoMatch() == 1)
     }
 
+    @Test func aDepositFromBeforeAnInvoiceExistedIsNotAssumedToPayIt() throws {
+        let w = try World("2026-03-20")
+        let inv = try w.issued(try w.customer("Juniper Coffee"), 62_000, issue: "2026-03-05")
+        // February's retainer, in a statement that reaches back past the invoice for March.
+        let r = try w.ledger.importStatement(name: "a", csv: "date,description,amount\n2026-02-09,BACS JUNIPER COFFEE,620.00\n2026-03-09,BACS JUNIPER COFFEE,620.00\n")
+        #expect(r.added == 2 && r.autoMatched == 1)
+        #expect(try w.reload(inv).paidDay == day("2026-03-09"))
+        try w.issued(try w.ledger.customer(inv.customerId), 62_000, issue: "2026-03-20")
+        let early = try w.ledger.bankLines(state: "review")[0]
+        #expect(early.day == day("2026-02-09") && early.suggestion?.auto == false)
+        #expect(early.suggestion?.reasons.last?.hasPrefix("arrived before INV-") == true)
+    }
+
     @Test func aBackdatedDepositIsDatedWhenTheMoneyArrived() throws {
         let w = try World("2026-03-20")
         let inv = try w.issued(try w.customer(), 5_000, issue: "2026-03-01", due: "2026-03-10")
@@ -323,8 +336,8 @@ import Testing
     @Test func aManualMatchTeachesTheNextImport() throws {
         let w = try World("2026-03-20")
         let acme = try w.customer("Acme Ltd")
-        let first = try w.issued(acme, 5_000), second = try w.issued(acme, 7_300)
-        try w.issued(try w.customer("Other Co"), 7_300)                         // same amount: the payer has to decide it
+        let first = try w.issued(acme, 5_000, issue: "2026-03-01"), second = try w.issued(acme, 7_300, issue: "2026-03-01")
+        try w.issued(try w.customer("Other Co"), 7_300, issue: "2026-03-01")                         // same amount: the payer has to decide it
         // The parent company pays Acme's bills under its own name.
         _ = try w.ledger.importStatement(name: "a", csv: "date,description,amount\n2026-03-12,FASTER PAYMENT NORTHWIND HOLDINGS REF 771,50.00\n")
         let line = try w.ledger.bankLines()[0]
@@ -343,7 +356,7 @@ import Testing
     @Test func whatIsAndIsNotLearned() throws {
         let w = try World("2026-03-20")
         let acme = try w.customer("Acme Ltd"), other = try w.customer("Other Co")
-        let a = try w.issued(acme, 5_000), b = try w.issued(other, 2_000), c = try w.issued(acme, 900)
+        let a = try w.issued(acme, 5_000, issue: "2026-03-01"), b = try w.issued(other, 2_000), c = try w.issued(acme, 900)
         _ = try w.ledger.importStatement(name: "a", csv: """
             date,description,amount
             2026-03-12,ACME LTD PAYMENT,50.00

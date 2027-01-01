@@ -111,9 +111,10 @@ public struct OpenInvoice: Equatable, Sendable {
     public var customerName: String
     public var balance: Int64
     public var dueDay: Day
-    public init(id: Int64, number: String, customerId: Int64, customerName: String, balance: Int64, dueDay: Day) {
+    public var issueDay: Day?
+    public init(id: Int64, number: String, customerId: Int64, customerName: String, balance: Int64, dueDay: Day, issueDay: Day? = nil) {
         self.id = id; self.number = number; self.customerId = customerId; self.customerName = customerName
-        self.balance = balance; self.dueDay = dueDay
+        self.balance = balance; self.dueDay = dueDay; self.issueDay = issueDay
     }
 }
 
@@ -182,8 +183,8 @@ public enum Matcher {
         return Double(hits) / Double(words.count)
     }
 
-    /// `knownPayer` is the customer a person has matched this payer to before, if any.
-    public static func suggest(amount: Int64, description: String, open: [OpenInvoice], knownPayer: Int64? = nil) -> Suggestion? {
+    /// `knownPayer` is the customer a person has matched this payer to before, if any. `day` is when the money arrived.
+    public static func suggest(amount: Int64, description: String, open: [OpenInvoice], knownPayer: Int64? = nil, day: Day? = nil) -> Suggestion? {
         guard amount > 0, !open.isEmpty else { return nil }
         var candidates: [Suggestion] = []
         func alloc(_ inv: OpenInvoice, _ amount: Int64) -> Allocation {
@@ -266,6 +267,12 @@ public enum Matcher {
         // A second good explanation that points at different invoices means a person should decide.
         let rival = candidates.contains { $0.score >= 85 && Set($0.allocations.map(\.invoiceId)) != chosen }
         best.auto = best.score >= 90 && best.leftover == 0 && !rival
+        // Money that came in before an invoice existed most likely paid an earlier one for the same amount: last month's
+        // retainer, in a statement that reaches back. Only the invoice's own number is proof enough against the dates.
+        if let day, let early = byDue.first(where: { inv in chosen.contains(inv.id) && strength[inv.id] != 2 && (inv.issueDay.map { day < $0 } ?? false) }) {
+            best.auto = false
+            best.reasons.append("arrived before \(early.number) was issued")
+        }
         return best
     }
 
@@ -471,7 +478,7 @@ extension Ledger {
     func openInvoices(currency: String) throws -> [OpenInvoice] {
         try db.query(Ledger.invoiceSelect + " WHERE i.status = 'open' AND i.currency = ?", [.text(currency)]).map {
             OpenInvoice(id: $0.int("id"), number: $0.text("number"), customerId: $0.int("customer_id"),
-                        customerName: $0.text("customer_name"), balance: $0.int("total") - $0.int("paid"), dueDay: $0.day("due_day"))
+                        customerName: $0.text("customer_name"), balance: $0.int("total") - $0.int("paid"), dueDay: $0.day("due_day"), issueDay: $0.day("issue_day"))
         }
     }
 
@@ -487,7 +494,7 @@ extension Ledger {
             if open[currency] == nil { open[currency] = try openInvoices(currency: currency) }
             let key = Matcher.payerKey(r.text("description"))
             let known = key.isEmpty ? nil : try db.one("SELECT customer_id FROM payer_aliases WHERE key = ?", [.text(key)])?.int("customer_id")
-            suggestion = Matcher.suggest(amount: remaining, description: r.text("description"), open: open[currency]!, knownPayer: known)
+            suggestion = Matcher.suggest(amount: remaining, description: r.text("description"), open: open[currency]!, knownPayer: known, day: r.day("day"))
         }
         return BankLine(id: r.int("id"), day: r.day("day"), amount: r.int("amount"), currency: r.text("currency"),
                         description: r.text("description"), state: state, allocated: allocated, remaining: remaining,
