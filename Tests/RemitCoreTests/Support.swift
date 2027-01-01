@@ -48,6 +48,7 @@ struct World {
 
 /// Takes a database back to how an older version left it, by removing what each later version added.
 func rewind(_ db: Database, to version: Int) throws {
+    if version < 9 { try db.exec("DROP INDEX payments_amount") }
     if version < 8 { try db.exec("ALTER TABLE schedules DROP COLUMN po_number") }
     if version < 7 { try db.exec("ALTER TABLE invoices DROP COLUMN parties") }
     if version < 5 { try db.exec("DROP TABLE audit_log") }

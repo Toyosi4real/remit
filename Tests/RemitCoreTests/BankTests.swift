@@ -596,6 +596,11 @@ import Testing
         #expect(rows.count == 2 && rows[1] == ["Smith, Jones & Co", "ap@smith.example", "1 Yard\nLeeds", "USD", "14", "123.45", "123.45", "30.00", "2", "4", "no", ""])
     }
 
+    @Test func theSearchForAHandEnteredPaymentUsesItsIndex() throws {
+        let plan = try World().ledger.db.query("EXPLAIN QUERY PLAN SELECT p.* FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE p.bank_line_id IS NULL AND p.amount = 1 AND i.currency = 'USD' AND p.day BETWEEN 1 AND 9")
+        #expect(plan.contains { $0.text("detail").contains("payments_amount (amount=? AND day>? AND day<?)") })
+    }
+
     @Test func paymentsExportCoversARangeOfDays() throws {
         let w = try World("2026-06-15")
         let inv = try w.issued(try w.customer(), 10_000, issue: "2026-04-30", due: "2026-05-14")

@@ -163,10 +163,17 @@ public final class Ledger: @unchecked Sendable {
                 try db.exec("PRAGMA user_version = 8")
             }
         }
+        if version < 9 {
+            // Every deposit still to be placed is held against the payments of the same amount around the same day.
+            try db.tx {
+                try db.exec("CREATE INDEX IF NOT EXISTS payments_amount ON payments(amount, day)")
+                try db.exec("PRAGMA user_version = 9")
+            }
+        }
     }
 
     /// The newest schema this build knows. A database is brought up to it when it is opened.
-    public static let schemaVersion: Int64 = 8
+    public static let schemaVersion: Int64 = 9
 
     private func createSchema() throws {
         try db.tx {
