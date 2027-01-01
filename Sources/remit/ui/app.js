@@ -359,7 +359,7 @@ async function invoiceList(params) {
   const body = h('div', { class: 'card table-wrap' });
   const tabBar = h('div', { class: 'tabs', role: 'tablist' });
   function draw() {
-    fill(tabBar, tabs.map(([k, label]) => h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; history.replaceState(null, '', k === 'all' ? '#/invoices' : '#/invoices?state=' + k); draw(); } }, label, h('span', {}, all.filter(i => matches(i, k)).length))));
+    fill(tabBar, tabs.map(([k, label]) => h('button', { role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; history.replaceState(history.state, '', k === 'all' ? '#/invoices' : '#/invoices?state=' + k); draw(); } }, label, h('span', {}, all.filter(i => matches(i, k)).length))));
     const rows = all.filter(i => matches(i, tab) && (!q || (i.number || 'draft').toLowerCase().includes(q) || i.customerName.toLowerCase().includes(q) || i.poNumber.toLowerCase().includes(q)));
     fill(body, rows.length ? h('table', { class: 'table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Invoice'), h('th', {}, 'Customer'), h('th', { class: 'hide-sm' }, 'Issued'), h('th', {}, 'Due'), h('th', {}, 'Status'), h('th', { class: 'num' }, 'Total'), h('th', { class: 'num hide-sm' }, 'Balance'))),
@@ -1358,6 +1358,11 @@ function adminSecurity(host, a) {
 
 // ---------- router ----------
 let navId = 0, navigated = false;
+// The browser cannot restore a position on a page that is not drawn yet, so each entry in the history remembers its own.
+history.scrollRestoration = 'manual';
+const positions = new Map();
+let entry = history.state?.entry ?? Date.now(), lastEntry = Date.now(), scrollTo = null;
+history.replaceState({ entry }, '');
 /** Draws the open page again after a change. The button that was pressed is replaced too, so focus moves as it does for a new page. */
 function reload() { navigated = true; return route(); }
 async function route() {
@@ -1390,6 +1395,7 @@ async function route() {
     // Put it on the new page, where a keyboard continues from and a screen reader starts reading.
     if (navigated && mine === navId && (document.activeElement === document.body || !document.activeElement)) document.getElementById('main')?.focus({ preventScroll: true });
     navigated = false;
+    if (scrollTo != null && mine === navId) { window.scrollTo(0, scrollTo); scrollTo = null; }
   } catch (e) {
     if (e.status === 401 || mine !== navId) return;
     if (!state.meta) { document.getElementById('app').replaceChildren(h('div', { class: 'gate' }, h('div', { class: 'card empty' }, h('b', {}, 'Cannot reach the server'), e.message, h('div', {}, h('button', { class: 'btn', onclick: route }, 'Try again'))))); return; }
@@ -1402,12 +1408,16 @@ let unsaved = null, here = location.hash;
 window.addEventListener('hashchange', () => {
   const to = location.hash;
   if (unsaved && unsaved()) {
-    history.replaceState(null, '', here || '#/');           // stay put until the question is answered
+    history.replaceState({ entry }, '', here || '#/');           // stay put until the question is answered
     if (document.querySelector('dialog[open]')) return;
     dialog({ title: 'Leave without saving?', submit: 'Discard changes', danger: true, body: h('p', {}, 'What you typed on this invoice has not been saved.'),
       onSubmit: async () => { unsaved = null; location.hash = to; } });
     return;
   }
+  positions.set(entry, window.scrollY);
+  const back = history.state?.entry;
+  if (back == null) { entry = ++lastEntry; history.replaceState({ entry }, ''); } else entry = back;
+  scrollTo = back == null ? 0 : positions.get(back) || 0;
   unsaved = null; here = to; navigated = true; route();
 });
 window.addEventListener('beforeunload', e => { if (unsaved && unsaved()) e.preventDefault(); });
