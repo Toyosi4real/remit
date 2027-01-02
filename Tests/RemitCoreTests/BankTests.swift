@@ -46,6 +46,35 @@ import Testing
         #expect(Matcher.referenceStrength(number: "2026-017", description: "paying 12026-017") == 0)
     }
 
+    @Test func aQuotedNumberThatTheAmountContradictsIsLeftToAPerson() {
+        // The text names INV-0043 and the money fits INV-0044. Either the number or the amount is a slip, and only a person can say which.
+        let open = [inv(1, "INV-0043", 1, "Acme Ltd", 2_500), inv(2, "INV-0044", 1, "Acme Ltd", 700)]
+        let s = Matcher.suggest(amount: 700, description: "ACME INV-0043", open: open)!
+        #expect(!s.auto)
+        #expect(s.reasons.contains("quotes INV-0043, which this would not pay"))
+        // Paying the quoted invoice along with the rest of what they owe contradicts nothing.
+        let all = Matcher.suggest(amount: 3_200, description: "ACME INV-0043", open: open)!
+        #expect(all.score == 93 && all.auto && all.allocations.map(\.invoiceId) == [1, 2])
+        // Paying the quoted invoice alone is still certain, and so is a deposit that quotes nothing.
+        #expect(Matcher.suggest(amount: 2_500, description: "ACME INV-0043", open: open)!.auto)
+        let plain = Matcher.suggest(amount: 700, description: "ACME LTD", open: open)!
+        #expect(plain.auto && plain.allocations.map(\.invoiceId) == [2] && !plain.reasons.contains { $0.hasPrefix("quotes") })
+    }
+
+    @Test func aSharedTradeWordDoesNotNameTheCustomer() {
+        let open = [inv(1, "INV-0050", 1, "Brightwater Dental Group", 48_000)]
+        // DENTAL is what they do, not who they are: another dentist paying the same amount is not this customer.
+        let other = Matcher.suggest(amount: 48_000, description: "SMILE DENTAL CARE", open: open)!
+        #expect(other.score == 70 && !other.auto && !other.reasons.contains { $0.hasPrefix("payer name") })
+        #expect(Matcher.nameScore(name: "Brightwater Dental Group", description: "SMILE DENTAL CARE") == 0)
+        #expect(Matcher.nameScore(name: "Smile Dental Care", description: "BRIGHT DENTAL CARE LTD") == 0)
+        // The word that opens the name still recognises them, alone or run together with the rest.
+        let own = Matcher.suggest(amount: 48_000, description: "BACS BRIGHTWATER D", open: open)!
+        #expect(own.score == 92 && own.auto)
+        #expect(Matcher.nameScore(name: "Brightwater Dental Group", description: "FPI BRIGHTWATERDENTAL 0031") == 1)
+        #expect(Matcher.nameScore(name: "The Acme Company Ltd", description: "acme") == 1)
+    }
+
     @Test func aQuotedNumberWithLessMoneyIsAPartPayment() {
         let s = Matcher.suggest(amount: 4_000, description: "ACME INV-0042", open: [inv(1, "INV-0042", 1, "Acme Ltd", 10_000)])!
         #expect(s.score == 80 && !s.auto && s.allocations[0].amount == 4_000)
@@ -115,6 +144,20 @@ import Testing
 }
 
 @Suite struct BankTests {
+    @Test func aStatementDoesNotPayTheWrongInvoiceByItself() throws {
+        let w = try World("2026-03-20")
+        let acme = try w.customer("Acme Ltd"), dentist = try w.customer("Brightwater Dental Group")
+        let big = try w.issued(acme, 2_500), small = try w.issued(acme, 700), theirs = try w.issued(dentist, 48_000)
+        let r = try w.ledger.importStatement(name: "march.csv", csv: """
+            Date,Description,Amount
+            2026-03-12,ACME \(big.number!),7.00
+            2026-03-13,SMILE DENTAL CARE,480.00
+            """)
+        // One line names an invoice its amount does not fit, the other comes from a different dentist. Both wait for a person.
+        #expect(r.added == 2 && r.autoMatched == 0)
+        for id in [big.id, small.id, theirs.id] { #expect(try w.ledger.invoice(id).payments.isEmpty) }
+    }
+
     @Test func importsDepositsAndMatchesTheCertainOnes() throws {
         let w = try World("2026-03-20")
         let acme = try w.customer("Acme Ltd")

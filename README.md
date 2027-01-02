@@ -103,7 +103,7 @@ Each deposit is scored against the unpaid invoices in its currency:
 | Payer name matches, amount fits more than one invoice | 75 |
 | Amount equals one invoice, payer unknown | 70 |
 
-A match is recorded automatically only at 90 or above, with nothing left over and no second explanation that points at different invoices. Money that arrived before an invoice was issued is never assumed to pay it unless it quotes the number. Reference matching is strict on purpose: `INV-0042` does not match `INV-00421` or `PO-0042`.
+A payer's name matches when the description has the word that opens the customer's name and at least half of its distinctive words; a shared trade word such as DENTAL is not enough. A match is recorded automatically only at 90 or above, with nothing left over and no second explanation that points at different invoices. A deposit that quotes one invoice number while its amount fits a different invoice is never matched automatically. Money that arrived before an invoice was issued is never assumed to pay it unless it quotes the number. Reference matching is strict on purpose: `INV-0042` does not match `INV-00421` or `PO-0042`.
 
 The matcher learns. When you place a deposit by hand whose description does not name the customer (a parent company paying a subsidiary's bills, a director paying from a personal account), Remit remembers that payer and recognises them on the next statement. Only a person's decision teaches it; its own automatic matches never do. What it has learned is listed on the Bank page and can be forgotten.
 

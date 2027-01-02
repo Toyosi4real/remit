@@ -220,13 +220,16 @@ public enum Matcher {
     /// The words of a customer's name that tell them from another.
     static func nameWords(_ name: String) -> [String] { tokens(name).filter { $0.count >= 3 && !noise.contains($0) } }
 
-    /// The share of the customer's distinctive name words that appear in the description.
+    /// The share of the customer's distinctive name words that appear in the description, and nothing at all
+    /// unless the first of them does.
     static func nameScore(name: String, description: String) -> Double { score(nameWords(name), in: Reading(description)) }
 
+    /// The word that opens a name is the one that is theirs: the rest is often what they do or where they are.
+    /// "SMILE DENTAL CARE" shares a word with Brightwater Dental Group and is somebody else.
     static func score(_ words: [String], in text: Reading) -> Double {
-        guard !words.isEmpty else { return 0 }
-        let hits = words.filter { text.words.contains($0) || ($0.count >= 5 && text.squashed.contains($0)) }.count
-        return Double(hits) / Double(words.count)
+        func found(_ word: String) -> Bool { text.words.contains(word) || (word.count >= 5 && text.squashed.contains(word)) }
+        guard let first = words.first, found(first) else { return 0 }
+        return Double(words.filter(found).count) / Double(words.count)
     }
 
     /// `knownPayer` is the customer a person has matched this payer to before, if any. `day` is when the money arrived.
@@ -315,6 +318,13 @@ public enum Matcher {
         // A second good explanation that points at different invoices means a person should decide.
         let rival = candidates.contains { $0.score >= 85 && Set($0.allocations.map(\.invoiceId)) != chosen }
         best.auto = best.score >= 90 && best.leftover == 0 && !rival
+        // A number the payer wrote is a claim about what the money is for. When the best explanation leaves that
+        // invoice unpaid, the number or the amount is a slip, and which one is not the matcher's to guess.
+        let passedOver = quoted.filter { !chosen.contains($0.id) }
+        if !passedOver.isEmpty {
+            best.auto = false
+            best.reasons += passedOver.map { "quotes \($0.number), which this would not pay" }
+        }
         // Money that came in before an invoice existed most likely paid an earlier one for the same amount: last month's
         // retainer, in a statement that reaches back. Only the invoice's own number is proof enough against the dates.
         if let day, let early = byDue.first(where: { inv in chosen.contains(inv.id) && strength[inv.id] != 2 && (inv.issueDay.map { day < $0 } ?? false) }) {
