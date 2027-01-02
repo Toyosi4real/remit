@@ -150,9 +150,10 @@ import Testing
         let big = try w.issued(acme, 2_500), small = try w.issued(acme, 700), theirs = try w.issued(dentist, 48_000)
         let r = try w.ledger.importStatement(name: "march.csv", csv: """
             Date,Description,Amount
-            2026-03-12,ACME \(big.number!),7.00
-            2026-03-13,SMILE DENTAL CARE,480.00
+            2026-03-20,ACME \(big.number!),7.00
+            2026-03-20,SMILE DENTAL CARE,480.00
             """)
+        // Both arrive on the day the invoices were issued, so the rule about money that came before an invoice is not what holds them.
         // One line names an invoice its amount does not fit, the other comes from a different dentist. Both wait for a person.
         #expect(r.added == 2 && r.autoMatched == 0)
         for id in [big.id, small.id, theirs.id] { #expect(try w.ledger.invoice(id).payments.isEmpty) }
